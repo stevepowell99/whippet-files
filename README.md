@@ -78,7 +78,7 @@ I built Whippet for my own work and use it every day. I read every issue, but I 
 - **Paste from Explorer and screenshots.** Paste copied files into the current folder, or paste a screenshot to save `Clipboard image.png` there.
 - **The Shelf.** A staging strip under the results, one line high while empty. Drag files onto it from several folders, go elsewhere, then drag them onto a folder row or into the list. A drag moves and `Shift` copies, both onto the Shelf and off it. An item taken off with its × goes to the Recycle Bin. A clipboard for files that does not empty when you move.
 - **Bulk rename.** Check several files, press `Ctrl`+`H`, and use wildcards on the last path segment with a live preview.
-- **Open and Save dialogs.** With another app's Open or Save dialog in front, the toggle shortcut raises Whippet with a strip saying where the next pick goes. Enter sends the selected row to the dialog: in an Open dialog a file opens and a folder is shown; a Save dialog gets the folder, keeps its file name and leaves Save to you.
+- **Open and Save dialogs.** With another app's Open or Save dialog in front, the toggle shortcut raises Whippet with a strip saying where the next pick goes. Enter sends the selected row to the dialog: in an Open dialog a file opens and a folder is shown; a Select Folder dialog shows the row's folder (a file's own folder) and leaves choosing it to you; a Save dialog gets the folder, keeps its file name and leaves Save to you.
 
 ### Tags and tasks
 

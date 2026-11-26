@@ -4626,7 +4626,7 @@
       { group: 'Open and act', keys: ['Alt+Enter'], does: 'Properties', when: (c) => c.alt && !c.mod && !c.shift && c.key === 'Enter', run: () => void runnerActivateSelection('properties') },
       /* Another app's Open or Save dialog, while the toggle shortcut has raised TagFox from one. `first`: these
          are tried before every other entry, so they win over the plain Enter, Ctrl+Enter and Esc above and below. */
-      { group: "Another app's Open or Save dialog", first: true, keys: ['Enter'], does: 'With a dialog waiting (the toggle shortcut was pressed from it): send it the selected row. In an Open dialog a file opens and a folder is shown; a Save dialog gets the folder and keeps its file name, and you press Save', when: (c) => !!fileDialogTarget && c.plain && !c.shift && c.key === 'Enter' && !c.onControl, run: (c) => void runnerEnter(c) },
+      { group: "Another app's Open or Save dialog", first: true, keys: ['Enter'], does: 'With a dialog waiting (the toggle shortcut was pressed from it): send it the selected row. In an Open dialog a file opens and a folder is shown; a Select Folder dialog shows the row’s folder and you choose it; a Save dialog gets the folder and keeps its file name, and you press Save', when: (c) => !!fileDialogTarget && c.plain && !c.shift && c.key === 'Enter' && !c.onControl, run: (c) => void runnerEnter(c) },
       { group: "Another app's Open or Save dialog", first: true, keys: ['Ctrl+Enter'], does: 'With a dialog waiting: send it the folder Whippet is showing', when: (c) => !!fileDialogTarget && c.mod && !c.alt && !c.shift && c.key === 'Enter', run: () => sendScopeFolderToFileDialog() },
       { group: "Another app's Open or Save dialog", first: true, keys: ['Esc'], does: 'With a dialog waiting: stop sending to it, so Enter opens rows again', when: (c) => !!fileDialogTarget && c.plain && !c.shift && c.key === 'Escape', run: () => cancelFileDialogTarget() },
       { group: 'Open and act', keys: ['Alt+P'], does: 'Show or hide the Viewer', cmd: 'viewer', when: (c) => c.alt && !c.mod && !c.shift && c.k === 'p' },
@@ -15517,6 +15517,8 @@
       document.getElementById('fileDialogBarHint').textContent =
         t.kind === 'open'
           ? 'Enter or a double-click sends the selected row: a file opens, a folder is shown in the dialog. Ctrl+Enter sends this folder; Esc stops.'
+          : t.kind === 'folder'
+          ? "Enter or a double-click shows the selected row's folder in the dialog (a file's own folder), and you choose it with the dialog's button. Ctrl+Enter sends this folder; Esc stops."
           : `Enter sends the selected row's folder${name ? `, keeping the name “${name}”` : ''}, and ${press}. Ctrl+Enter sends this folder; Esc stops.`;
     }
     async function sendToFileDialog(fp, isFolder) {

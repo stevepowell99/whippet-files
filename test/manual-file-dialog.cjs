@@ -1,9 +1,12 @@
-// The main half of sending a row to another app's Open or Save dialog (file-dialog-handoff.js), against a
-// real Windows file dialog. It OPENS DIALOGS ON SCREEN for about fifteen seconds, so it is not in npm test:
-// run it by hand, and leave the dialogs alone while it runs.
+// The main half of sending a row to another app's Open, Save or Select Folder dialog (file-dialog-handoff.js),
+// against real Windows file dialogs. It relaunches itself on a hidden desktop (hidden-desktop.cjs), so the
+// dialogs never reach the screen or take the focus and it needs nobody's leave; --here runs it on this desktop
+// instead, to watch. It takes about twenty seconds, which is why it is not in npm test.
 //
-// Each dialog is shown by a powershell.exe this script starts (WinForms' OpenFileDialog and SaveFileDialog,
-// which are the standard #32770 dialog), so its PID is known and no keystroke is sent to any app. It checks:
+// Each dialog is shown by a pwsh 7 this script starts (WinForms' OpenFileDialog, SaveFileDialog and
+// FolderBrowserDialog, which are the standard #32770 dialog), so its PID is known and no keystroke is sent to
+// any app. Not Windows PowerShell: its .NET shows the old folder tree rather than Select Folder, and on the
+// hidden desktop its Open dialog ignored the button press (November 2026, cause not found). It checks:
 //   - an Open dialog is recognised as one, with its folder and an empty file name;
 //   - a folder sent to it is navigated to (the dialog's address bar names it afterwards), and the dialog stays;
 //   - a file sent to it opens: the dialog closes and hands that path back to PowerShell (the positive control);
@@ -11,18 +14,42 @@
 //   - a Save dialog is recognised as one, with its file name;
 //   - a folder sent to it fills in folder + name, and Save is NOT pressed: the dialog is still open seconds
 //     later and PowerShell has handed nothing back;
-//   - a child control is not taken for a dialog.
-// Every powershell it started is killed by PID at the end.
+//   - a child control is not taken for a dialog;
+//   - a Select Folder dialog is recognised as one, with its folder;
+//   - a file sent to it shows the file's own folder, and nothing is chosen: the dialog is still open and
+//     PowerShell has handed nothing back;
+//   - one press of its button afterwards chooses that folder (the positive control).
+// Every PowerShell it started is killed by PID at the end.
 //
-// Run: node test/manual-file-dialog.cjs
+// Run: node test/manual-file-dialog.cjs   (or with --here to watch the dialogs on screen)
 
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+
+const APP_DIR = path.join(__dirname, '..');
+const args = process.argv.slice(2);
+const logAt = args.indexOf('--log');
+if (!args.includes('--here')) {
+  const log = path.join(APP_DIR, '_tmp', `manual-file-dialog-${process.pid}.log`);
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  fs.writeFileSync(log, '');
+  const code = require('./hidden-desktop.cjs').runOnHiddenDesktop(`"${process.execPath}" "${__filename}" --here --log "${log}"`);
+  process.stdout.write(fs.readFileSync(log, 'utf8'));
+  fs.rmSync(log, { force: true });
+  process.exit(code);
+}
+if (logAt >= 0) {
+  // On the hidden desktop there is no console to read, so everything goes to the file the launcher prints.
+  const file = args[logAt + 1];
+  const write = (...a) => fs.appendFileSync(file, a.map((x) => (typeof x === 'string' ? x : require('util').inspect(x))).join(' ') + '\n');
+  console.log = write;
+  console.error = write;
+}
+
 const koffi = require('koffi');
 const handoff = require('../file-dialog-handoff.js');
 
-const APP_DIR = path.join(__dirname, '..');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const norm = (p) => String(p || '').replace(/[\\/]+$/, '').toLowerCase();
 
@@ -35,6 +62,8 @@ const GetWindowThreadProcessId = user32.func('uint32_t __stdcall GetWindowThread
 const GetClassNameW = user32.func('int __stdcall GetClassNameW(HWND hWnd, _Out_ uint16_t *lpClassName, int nMaxCount)');
 const IsWindow = user32.func('bool __stdcall IsWindow(HWND hWnd)');
 const IsWindowVisible = user32.func('bool __stdcall IsWindowVisible(HWND hWnd)');
+const GetDlgItem = user32.func('HWND __stdcall GetDlgItem(HWND hDlg, int nIDDlgItem)');
+const PostCommand = user32.func('PostMessageW', 'bool', ['HWND', 'uint32_t', 'uintptr_t', 'HWND']);
 const buf = Buffer.alloc(512);
 const cls = (h) => buf.toString('utf16le', 0, GetClassNameW(h, buf, 256) * 2);
 
@@ -54,10 +83,13 @@ function windowsOf(pid, wantClass, parent) {
 
 function startDialog(kind, folder) {
   const ps =
-    `Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.${kind}FileDialog; ` +
-    `$d.InitialDirectory = '${folder}'; ${kind === 'Save' ? "$d.FileName = 'report.txt'; " : ''}` +
-    `if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write('PICKED:' + $d.FileName) }`;
-  const child = spawn('powershell.exe', ['-NoProfile', '-STA', '-Command', ps], { stdio: ['ignore', 'pipe', 'ignore'] });
+    kind === 'Folder'
+      ? `Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; ` +
+        `$d.InitialDirectory = '${folder}'; if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write('PICKED:' + $d.SelectedPath) }`
+      : `Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.${kind}FileDialog; ` +
+        `$d.InitialDirectory = '${folder}'; ${kind === 'Save' ? "$d.FileName = 'report.txt'; " : ''}` +
+        `if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write('PICKED:' + $d.FileName) }`;
+  const child = spawn('pwsh.exe', ['-NoProfile', '-STA', '-Command', ps], { stdio: ['ignore', 'pipe', 'ignore'] });
   child.out = '';
   child.exited = false;
   child.stdout.on('data', (d) => (child.out += d));
@@ -97,7 +129,7 @@ async function main() {
     // Open dialog.
     const open = startDialog('Open', a);
     started.push(open);
-    console.log(`Open dialog: powershell PID ${open.pid}`);
+    console.log(`Open dialog: pwsh PID ${open.pid}`);
     const openDlg = await dialogOf(open);
     check(!!openDlg, 'the Open dialog appears');
     if (openDlg) {
@@ -124,7 +156,7 @@ async function main() {
     // Save dialog.
     const save = startDialog('Save', a);
     started.push(save);
-    console.log(`Save dialog: powershell PID ${save.pid}`);
+    console.log(`Save dialog: pwsh PID ${save.pid}`);
     const saveDlg = await dialogOf(save);
     check(!!saveDlg, 'the Save dialog appears');
     if (saveDlg) {
@@ -139,6 +171,27 @@ async function main() {
       const again = handoff.describeFileDialog(saveDlg);
       check(!!again && norm(again.info.fileName) === norm(path.join(b, name)), `the file-name box holds it ("${again && again.info.fileName}")`);
     }
+
+    // Select Folder dialog.
+    const pick = startDialog('Folder', a);
+    started.push(pick);
+    console.log(`Select Folder dialog: pwsh PID ${pick.pid}`);
+    const pickDlg = await dialogOf(pick);
+    check(!!pickDlg, 'the Select Folder dialog appears');
+    if (pickDlg) {
+      const t = handoff.describeFileDialog(pickDlg);
+      check(!!t && t.info.kind === 'folder', `recognised as a Select Folder dialog (${JSON.stringify(t && t.info)})`);
+      check(!!t && norm(t.info.folder) === norm(a), 'with its folder');
+      const r = handoff.sendToFileDialog(t, fileInB, false);
+      check(r.ok && r.did === 'navigated' && norm(r.text) === norm(b), `a file sent to it sends the file's own folder (${JSON.stringify(r)})`);
+      await sleep(1500);
+      const after = handoff.describeFileDialog(pickDlg);
+      check(!!after && norm(after.info.folder) === norm(b), `the dialog now shows that folder (${after && after.info.folder})`);
+      check(IsWindow(pickDlg) && !pick.exited && pick.out === '', 'and nothing was chosen: the dialog is still open and nothing was handed back');
+      PostCommand(pickDlg, 0x0111, 1, GetDlgItem(pickDlg, 1));
+      for (let i = 0; i < 40 && !pick.exited; i++) await sleep(150);
+      check(norm(pick.out.replace(/^PICKED:/, '')) === norm(b), `one press of its button then chooses that folder ("${pick.out}")`);
+    }
   } catch (e) {
     failures.push('threw: ' + (e && e.stack ? e.stack : e));
     console.error(e);
@@ -149,7 +202,7 @@ async function main() {
           process.kill(c.pid);
         } catch (_) {}
       }
-      console.log(`closed powershell PID ${c.pid}`);
+      console.log(`closed pwsh PID ${c.pid}`);
     }
     try {
       fs.rmSync(root, { recursive: true, force: true });

@@ -122,13 +122,22 @@ async function main() {
     const hint = await text('fileDialogBarHint');
     check((await text('fileDialogBarTitle')) === 'Next pick goes to: Word · Save As' && /keeping the name “report”/.test(hint) && /you press Save/.test(hint), `a Save dialog's strip keeps its name and leaves Save to Steve ("${hint}")`);
 
+    // A Select Folder dialog waiting.
+    await T('fileDialogTarget', { app: 'Claude', title: 'Select Folder', kind: 'folder', folder: 'C:\\Users', fileName: '' });
+    const folderHint = await text('fileDialogBarHint');
+    check(/shows the selected row's folder/.test(folderHint) && /you choose it/.test(folderHint), `a Select Folder dialog's strip shows the folder and leaves choosing it to Steve ("${folderHint}")`);
+    await selectRow(file);
+    await enter();
+    s = await sends();
+    check(s.length === 5 && norm(s[4].path) === norm(file) && s[4].isFolder === false, 'Enter on a file sends the row, for main to turn into its folder');
+
     // Esc stops.
     await key('Escape', 'Escape', 27);
     check(!(await barShown()), 'Esc takes the strip away');
     await selectRow(sub);
     await enter();
     await drv.settle('into folder again');
-    check((await sends()).length === 4, 'after Esc nothing more is sent');
+    check((await sends()).length === 5, 'after Esc nothing more is sent');
     check(norm((await R()).scope) === norm(sub), 'and Enter goes into the folder again');
 
     const names = await T('runnerKeyNames');
