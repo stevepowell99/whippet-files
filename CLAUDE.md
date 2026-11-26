@@ -57,13 +57,14 @@ Do not duplicate these here; read them:
 - **Ctrl+Shift+Space is a fixed third global shortcut** (`RECENT_CHANGES_ACCEL`, not in Settings): TagFox on the last hour's changes anywhere (`openRecentChanges()`).
 - **Every global-shortcut raise parks the owned doc windows first** (`minimiseWebEditorWindows`), since an owned window always sits above the main window.
 - **gmist windows are top-level, never owned** (`topLevel` in `WEB_EDITOR_KINDS`): Windows leaves an owned window out of the taskbar, Alt+Tab and every screen-share picker, so an owned gmist deck cannot be shared in a call. Do not give them a `parent`.
-- **The toggle shortcut pressed from another app's Open or Save dialog sends the next pick to that dialog** (`file-dialog-handoff.js`, `fileDialogTarget`; `docs/DEVELOPING.md` "Sending a pick to a file dialog"). Four rules are load-bearing:
+- **The toggle shortcut pressed from another app's Open or Save dialog sends the next pick to that dialog** (`file-dialog-handoff.js`, `fileDialogTarget`; `docs/DEVELOPING.md` "Sending a pick to a file dialog"). Five rules are load-bearing:
   - Text goes only to the file-name box of the same dialog (same handle and process, found again at the moment of sending, and inside that dialog), by `WM_SETTEXT`, and is read back before anything is pressed.
-  - The dialog's button is pressed (`WM_COMMAND` `IDOK`) only when it reads Open, or in a Select Folder dialog (its Folder box is `Edit` id 1152 directly in the dialog), which is sent only folders: there the press moves the dialog to the folder and chooses nothing.
-  - A Save dialog, or one whose button says anything else, is only filled in, with the folder plus the name already in its box, and never pressed, because Save over an existing file brings up an overwrite prompt.
+  - Which dialog it is comes from its file-name box's control id alone (`dialogKind`): `Edit` 1148 in a `ComboBox` is Open, 1001 in a `ComboBox` is Save As, 1152 directly in the dialog is Select Folder. Never from the button's text, which is in Windows' language and which apps relabel ("Insert", "Attach").
+  - The dialog's button is pressed (`WM_COMMAND` `IDOK`) in an Open dialog, whatever its label, and in a Select Folder dialog, which is sent only folders: there the press moves the dialog to the folder and chooses nothing.
+  - A Save dialog is only filled in, with the folder plus the name already in its box, and never pressed, because Save over an existing file brings up an overwrite prompt.
   - No keystrokes are synthesised, so nothing can land in whichever window has the focus.
 
-  Guarded by `test/file-dialog-handoff.cjs`. `test/manual-file-dialog.cjs` drives real Open, Save and Select Folder dialogs on a hidden desktop (`test/hidden-desktop.cjs`), so the dialogs never reach the screen or take the focus. It needs no asking: run it after any change to `file-dialog-handoff.js`. It is not in `npm test` because it takes about twenty seconds; `--here` shows the dialogs on screen.
+  Guarded by `test/file-dialog-handoff.cjs`. `test/manual-file-dialog.cjs` drives real Open (one with its button relabelled), Save and Select Folder dialogs on a hidden desktop (`test/hidden-desktop.cjs`), so the dialogs never reach the screen or take the focus. It needs no asking: run it after any change to `file-dialog-handoff.js`. It is not in `npm test` because it takes about forty seconds; `--here` shows the dialogs on screen.
 
 ## Viewer
 

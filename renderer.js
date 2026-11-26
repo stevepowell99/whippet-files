@@ -15512,14 +15512,13 @@
       if (!fileDialogTarget) return;
       const t = fileDialogTarget;
       const name = String(t.fileName || '').trim();
-      const press = t.kind === 'save' ? 'you press Save' : "you press the dialog's own button";
       document.getElementById('fileDialogBarTitle').textContent = `Next pick goes to: ${t.app} · ${t.title}`;
       document.getElementById('fileDialogBarHint').textContent =
         t.kind === 'open'
           ? 'Enter or a double-click sends the selected row: a file opens, a folder is shown in the dialog. Ctrl+Enter sends this folder; Esc stops.'
           : t.kind === 'folder'
           ? "Enter or a double-click shows the selected row's folder in the dialog (a file's own folder), and you choose it with the dialog's button. Ctrl+Enter sends this folder; Esc stops."
-          : `Enter sends the selected row's folder${name ? `, keeping the name “${name}”` : ''}, and ${press}. Ctrl+Enter sends this folder; Esc stops.`;
+          : `Enter sends the selected row's folder${name ? `, keeping the name “${name}”` : ''}, and you press Save. Ctrl+Enter sends this folder; Esc stops.`;
     }
     async function sendToFileDialog(fp, isFolder) {
       if (!fileDialogTarget || !fp) return;

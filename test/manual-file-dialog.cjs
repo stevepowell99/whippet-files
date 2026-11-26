@@ -1,12 +1,13 @@
 // The main half of sending a row to another app's Open, Save or Select Folder dialog (file-dialog-handoff.js),
 // against real Windows file dialogs. It relaunches itself on a hidden desktop (hidden-desktop.cjs), so the
 // dialogs never reach the screen or take the focus and it needs nobody's leave; --here runs it on this desktop
-// instead, to watch. It takes about twenty seconds, which is why it is not in npm test.
+// instead, to watch. It takes about forty seconds, which is why it is not in npm test.
 //
 // Each dialog is shown by a pwsh 7 this script starts (WinForms' OpenFileDialog, SaveFileDialog and
 // FolderBrowserDialog, which are the standard #32770 dialog), so its PID is known and no keystroke is sent to
-// any app. Not Windows PowerShell: its .NET shows the old folder tree rather than Select Folder, and on the
-// hidden desktop its Open dialog ignored the button press (November 2026, cause not found). It checks:
+// any app. pwsh 7 because Windows PowerShell's .NET shows the old folder tree rather than Select Folder. Each
+// dialog is given 2.5 seconds after it appears: at 0.8 the first dialog on the fresh desktop sometimes ignored
+// the press and later cleared its file-name box (November 2026), as if it were still being built. It checks:
 //   - an Open dialog is recognised as one, with its folder and an empty file name;
 //   - a folder sent to it is navigated to (the dialog's address bar names it afterwards), and the dialog stays;
 //   - a file sent to it opens: the dialog closes and hands that path back to PowerShell (the positive control);
@@ -15,6 +16,8 @@
 //   - a folder sent to it fills in folder + name, and Save is NOT pressed: the dialog is still open seconds
 //     later and PowerShell has handed nothing back;
 //   - a child control is not taken for a dialog;
+//   - an Open dialog whose button reads Insert (fixtures/relabelled-open-dialog.ps1, Windows' IFileOpenDialog
+//     with SetOkButtonLabel) is still an Open dialog, and a file sent to it is chosen;
 //   - a Select Folder dialog is recognised as one, with its folder;
 //   - a file sent to it shows the file's own folder, and nothing is chosen: the dialog is still open and
 //     PowerShell has handed nothing back;
@@ -64,6 +67,7 @@ const IsWindow = user32.func('bool __stdcall IsWindow(HWND hWnd)');
 const IsWindowVisible = user32.func('bool __stdcall IsWindowVisible(HWND hWnd)');
 const GetDlgItem = user32.func('HWND __stdcall GetDlgItem(HWND hDlg, int nIDDlgItem)');
 const PostCommand = user32.func('PostMessageW', 'bool', ['HWND', 'uint32_t', 'uintptr_t', 'HWND']);
+const SendTextOut = user32.func('SendMessageTimeoutW', 'intptr_t', ['HWND', 'uint32_t', 'uintptr_t', koffi.out(koffi.pointer('uint16_t')), 'uint32_t', 'uint32_t', koffi.out(koffi.pointer('uintptr_t'))]);
 const buf = Buffer.alloc(512);
 const cls = (h) => buf.toString('utf16le', 0, GetClassNameW(h, buf, 256) * 2);
 
@@ -81,7 +85,19 @@ function windowsOf(pid, wantClass, parent) {
   return out;
 }
 
+/** A control's text in another process. */
+function controlText(h) {
+  const out = Buffer.alloc(1024);
+  const res = [0];
+  if (!SendTextOut(h, 0x000d, 500, out, 2, 1000, res)) return null;
+  return out.toString('utf16le', 0, Number(res[0]) * 2);
+}
+
 function startDialog(kind, folder) {
+  if (kind === 'Relabelled') {
+    const script = path.join(__dirname, 'fixtures', 'relabelled-open-dialog.ps1');
+    return watch(spawn('pwsh.exe', ['-NoProfile', '-STA', '-File', script, '-Folder', folder, '-Label', 'Insert'], { stdio: ['ignore', 'pipe', 'pipe'] }));
+  }
   const ps =
     kind === 'Folder'
       ? `Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; ` +
@@ -89,19 +105,24 @@ function startDialog(kind, folder) {
       : `Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.${kind}FileDialog; ` +
         `$d.InitialDirectory = '${folder}'; ${kind === 'Save' ? "$d.FileName = 'report.txt'; " : ''}` +
         `if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write('PICKED:' + $d.FileName) }`;
-  const child = spawn('pwsh.exe', ['-NoProfile', '-STA', '-Command', ps], { stdio: ['ignore', 'pipe', 'ignore'] });
+  return watch(spawn('pwsh.exe', ['-NoProfile', '-STA', '-Command', ps], { stdio: ['ignore', 'pipe', 'pipe'] }));
+}
+function watch(child) {
   child.out = '';
+  child.err = '';
   child.exited = false;
   child.stdout.on('data', (d) => (child.out += d));
+  child.stderr.on('data', (d) => (child.err += d));
   child.on('exit', () => (child.exited = true));
   return child;
 }
 
+/** The child's dialog, waited for up to 24 seconds (the relabelled one compiles its C# first). */
 async function dialogOf(child) {
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < 160 && !child.exited; i++) {
     const found = windowsOf(child.pid, '#32770');
     if (found.length) {
-      await sleep(800); // let the dialog finish building its controls
+      await sleep(2500); // let the dialog finish building its controls
       return found[0];
     }
     await sleep(150);
@@ -170,6 +191,23 @@ async function main() {
       check(IsWindow(saveDlg) && !save.exited && save.out === '', 'Save was not pressed: the dialog is still open and nothing was handed back');
       const again = handoff.describeFileDialog(saveDlg);
       check(!!again && norm(again.info.fileName) === norm(path.join(b, name)), `the file-name box holds it ("${again && again.info.fileName}")`);
+    }
+
+    // An Open dialog whose button the app has relabelled.
+    const relabelled = startDialog('Relabelled', a);
+    started.push(relabelled);
+    console.log(`Relabelled Open dialog: pwsh PID ${relabelled.pid}`);
+    const relDlg = await dialogOf(relabelled);
+    check(!!relDlg, `the relabelled Open dialog appears${relDlg ? '' : ` (stderr: ${relabelled.err.trim().slice(0, 300)})`}`);
+    if (relDlg) {
+      const label = String(controlText(GetDlgItem(relDlg, 1)) || '');
+      check(label.replace(/&/g, '') === 'Insert', `its button reads Insert ("${label}")`);
+      const t = handoff.describeFileDialog(relDlg);
+      check(!!t && t.info.kind === 'open', `still recognised as an Open dialog (${JSON.stringify(t && t.info)})`);
+      const r = handoff.sendToFileDialog(t, fileInB, false);
+      check(r.ok && r.did === 'opened', `a file is sent (${JSON.stringify(r)})`);
+      for (let i = 0; i < 40 && !relabelled.exited; i++) await sleep(150);
+      check(norm(relabelled.out.replace(/^PICKED:/, '')) === norm(fileInB), `its button was pressed: the dialog chose that file ("${relabelled.out}")`);
     }
 
     // Select Folder dialog.

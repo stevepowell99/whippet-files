@@ -7,21 +7,24 @@
  * second a call and a warm PowerShell 13ms). Nothing here imports Electron, so `test/manual-file-dialog.cjs`
  * can drive it from plain node against a real dialog.
  *
- * What the dialog looks like, measured on Windows 11 with the Open, Save As and Select Folder dialogs:
- * - Open: the file-name box is an Edit (control id 1148) in a ComboBox in a ComboBoxEx32, and button 1 reads "&Open".
- * - Save As: the file-name box is an Edit (control id 1001) in a ComboBox in a FloatNotifySink, and button 1 reads "&Save".
+ * What the dialog looks like, measured on Windows 11 with the Open, Save As and Select Folder dialogs. The
+ * file-name box's control id tells the three apart, whatever language the buttons are in and whatever an app
+ * has relabelled them:
+ * - Open: the file-name box is an Edit (control id 1148) in a ComboBox in a ComboBoxEx32. The same id when an
+ *   app relabels the button (measured with "Insert").
+ * - Save As: the file-name box is an Edit (control id 1001) in a ComboBox in a FloatNotifySink.
  * - Select Folder (a folder picker, as Electron's and .NET's folder dialogs show it): the Folder box is an Edit
- *   (control id 1152) placed directly in the dialog, and button 1 reads "Select Folder". A folder path in that
- *   box and button 1 pressed moves the dialog to the folder and leaves its name in the box, choosing nothing;
- *   the next press of the button chooses it (measured November 2026).
+ *   (control id 1152) placed directly in the dialog. A folder path in that box and button 1 pressed moves the
+ *   dialog to the folder and leaves its name in the box, choosing nothing; the next press of the button chooses
+ *   it (measured November 2026).
  * - All three: the address bar is a ToolbarWindow32 under "Breadcrumb Parent" whose text is "Address: <folder>".
  *
  * Safety, which the callers rely on:
  * - Text goes only to the file-name box of a window that is still the same #32770 dialog (same handle, same
  *   process), found again at the moment of sending, and checked to be inside that dialog.
- * - The dialog's own button is pressed only when it reads Open, or in a Select Folder dialog, which is only ever
- *   sent a folder, so the press moves it there and chooses nothing. A Save dialog, or one whose button says
- *   anything else, is only filled in: pressing Save over an existing file brings up an overwrite prompt.
+ * - The dialog's own button is pressed in an Open dialog, whatever its label, and in a Select Folder dialog,
+ *   which is only ever sent a folder, so the press moves it there and chooses nothing. A Save dialog is only
+ *   filled in: pressing Save over an existing file brings up an overwrite prompt.
  * - Nothing is sent as keystrokes, so nothing can land in whichever window happens to have the focus.
  */
 'use strict';
@@ -77,7 +80,8 @@ const EM_SETSEL = 0x00b1;
 const SMTO_ABORTIFHUNG = 0x0002;
 const GW_OWNER = 4;
 const IDOK = 1;
-const FILE_NAME_IDS = new Set([1148, 1001]);
+const OPEN_BOX_ID = 1148;
+const SAVE_BOX_ID = 1001;
 const FOLDER_BOX_ID = 1152;
 
 const textBuf = Buffer.alloc(4096);
@@ -127,23 +131,19 @@ function findFileNameBox(u, dlg) {
     if (className(u, h) !== 'Edit' || !u.IsWindowVisible(h)) continue;
     const id = u.GetDlgCtrlID(h);
     const parent = u.GetParent(h);
-    if (FILE_NAME_IDS.has(id) && parent && className(u, parent) === 'ComboBox') return h;
+    if ((id === OPEN_BOX_ID || id === SAVE_BOX_ID) && parent && className(u, parent) === 'ComboBox') return h;
     if (id === FOLDER_BOX_ID && !folderBox && sameHandle(u, parent, dlg)) folderBox = h;
   }
   return folderBox;
 }
 
 /**
- * 'folder' for a Select Folder dialog, known by its Folder box; otherwise 'open' only when button 1 reads Open,
- * and anything else is treated as a Save dialog, which is never pressed.
+ * Which dialog it is, from its file-name box's control id alone, never from its button's text, which is in
+ * Windows' language and which apps relabel ("Insert", "Attach", "Export"). Only 'save' is never pressed.
  */
-function dialogKind(u, dlg, box) {
-  if (u.GetDlgCtrlID(box) === FOLDER_BOX_ID) return 'folder';
-  const btn = u.GetDlgItem(dlg, IDOK);
-  const label = btn ? String(controlText(u, btn) || '').replace(/&/g, '').trim().toLowerCase() : '';
-  if (label === 'open') return 'open';
-  if (label === 'save') return 'save';
-  return 'other';
+function dialogKind(u, box) {
+  const id = u.GetDlgCtrlID(box);
+  return id === OPEN_BOX_ID ? 'open' : id === FOLDER_BOX_ID ? 'folder' : 'save';
 }
 
 function currentFolder(u, dlg) {
@@ -193,7 +193,7 @@ function foregroundFileDialog() {
 
 /**
  * A window that is a file dialog with its file-name box, as a target; else null. `hwnd` stays in main;
- * `info` is what the renderer is told: { app, title, kind: 'open'|'save'|'other', folder, fileName }.
+ * `info` is what the renderer is told: { app, title, kind: 'open'|'save'|'folder', folder, fileName }.
  */
 function describeFileDialog(dlg) {
   const u = load();
@@ -209,7 +209,7 @@ function describeFileDialog(dlg) {
       info: {
         app: appName(u, dlg, pid),
         title: windowText(u, dlg).trim() || 'file',
-        kind: dialogKind(u, dlg, box),
+        kind: dialogKind(u, box),
         folder: currentFolder(u, dlg),
         fileName: String(controlText(u, box) || ''),
       },
@@ -230,7 +230,7 @@ function checkTarget(target) {
   }
   const box = findFileNameBox(u, dlg);
   if (!box || !u.IsChild(dlg, box)) return { ok: false, error: `Could not find the file name box in ${target.info.app}'s dialog.` };
-  return { ok: true, u, dlg, box, kind: dialogKind(u, dlg, box) };
+  return { ok: true, u, dlg, box, kind: dialogKind(u, box) };
 }
 
 /**
@@ -255,7 +255,7 @@ function bringToFront(target) {
 /**
  * Send a path to the dialog: an Open dialog gets the path and its Open button, so a file opens and a folder
  * is navigated to; a Select Folder dialog gets the folder and its button, so it is navigated to and left for
- * Steve to choose; any other dialog only has its file-name box filled. The box is read back before
+ * Steve to choose; a Save dialog only has its file-name box filled. The box is read back before
  * anything is pressed, so a write that did not happen is reported. Returns { ok, did, text } or { ok:false, error }.
  */
 function sendToFileDialog(target, fp, isFolder) {
