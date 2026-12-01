@@ -303,4 +303,4 @@ function structuralProblems(s) {
   return probs;
 }
 
-module.exports = { connect, structuralProblems, SCOPES, APP_DIR, sleep, freePort, testProfileDir };
+module.exports = { connect, structuralProblems, SCOPES, APP_DIR, sleep, freePort, testProfileDir, makeCdp, httpGet };

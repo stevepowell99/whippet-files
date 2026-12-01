@@ -3446,6 +3446,8 @@ function saveWebEditorBoundsToDisk(kind, state) {
 
 function snapshotWebEditorWindowState(win) {
   if (!win || win.isDestroyed()) return null;
+  /* A page's full screen is not a frame to reopen at: keep the one saved before it. */
+  if (win.isFullScreen()) return null;
   const maximized = win.isMaximized();
   const b = maximized ? win.getNormalBounds() : win.getBounds();
   return {
@@ -4430,7 +4432,9 @@ function layoutWebEditorBrowserViews(win) {
   const cv = win.webEditContentBV;
   if (!tb || !cv) return;
   const [w, h] = win.getContentSize();
-  const th = GOOGLE_WORKSPACE_TOOLBAR_PX;
+  /* While the page holds HTML full screen (gmist's Present then Full screen, or any page's
+     requestFullscreen), it takes the whole window and the address bar gets no height. */
+  const th = win.webEditHtmlFullScreen ? 0 : GOOGLE_WORKSPACE_TOOLBAR_PX;
   const innerH = Math.max(0, h - th);
   try {
     cv.setBounds({ x: 0, y: th, width: w, height: innerH });
@@ -4520,6 +4524,14 @@ function mountWebEditorBrowserViews(win, targetUrlArg, useBounds, kind) {
   win.webEditToolbarWc = toolbarBV.webContents;
 
   win.on('resize', () => layoutWebEditorBrowserViews(win));
+  /* Electron makes the window full screen for the page and restores it afterwards (measured 1 December
+     2026); the views are ours to lay out. */
+  const onHtmlFullScreen = (on) => () => {
+    win.webEditHtmlFullScreen = on;
+    layoutWebEditorBrowserViews(win);
+  };
+  contentBV.webContents.on('enter-html-full-screen', onHtmlFullScreen(true));
+  contentBV.webContents.on('leave-html-full-screen', onHtmlFullScreen(false));
 
   attachPageZoomShortcuts(contentBV.webContents);
   attachWebEditorContentNavigationSync(win, contentBV.webContents);

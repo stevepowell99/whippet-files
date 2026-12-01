@@ -96,6 +96,7 @@ Do not duplicate these here; read them:
   - Start `preview:local`, a production build, never the dev server (`localGmistStartScript()`): React's dev build kills gmist on any deck with the slide pane open.
   - Find the repo, never hardcode it (`repoDir` in `tagfox-local-gmist.json`, else a sibling `mist`, else `C:\dev\mist`).
 - **One child-window mechanism serves both editors** (`openWebEditorWindow`); everything site-specific lives in `WEB_EDITOR_KINDS`.
+- **A page's full screen takes the whole doc window** (`webEditHtmlFullScreen`, read only by `layoutWebEditorBrowserViews`): Electron makes the window full screen and restores it; Whippet gives the address bar no height until the page leaves. `test/manual-html-fullscreen.cjs`, by hand only.
 - **A minimised doc window parks in Whippet's doc tray, never as Windows' desktop stub** (`parkWebEditorWindow`, Steve, 9 November 2026): hidden, with a pill on the Shelf's row that restores or closes it. `webEditParked` is the one record of what is in the tray. `test/manual-doc-tray.cjs`, by hand only.
 - **A doc window's icon carries two letters (`webEditorIconAbbrev`), and two is the measured ceiling, not a compromise to revisit.** A `PrintWindow` capture misleads here; capture the live screen.
 - **The row's cloud pen opens online gmist in the default browser; local gmist's own Online button asks** (`offerOnlineGmistTarget`).
