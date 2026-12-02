@@ -4977,8 +4977,36 @@
       stopAutoRefreshTimer();
       const sec = autoRefreshIntervalSeconds();
       if (!sec) return;
-      autoRefreshTimerId = setInterval(() => void maybeAutoRefreshSearchTick(), sec * 1000);
+      autoRefreshTimerId = setInterval(autoRefreshTimerFired, sec * 1000);
     }
+
+    /* A tick costs Everything about two CPU-seconds in Runner (five queries that push one another out of
+       its cache, each searched on several cores): 0.4-0.5 of a core for as long as the window was open,
+       whether or not anyone was looking at it (measured 2 December 2026). So the timer ticks only
+       while Whippet has the focus, and a tick that came due without it runs the moment the focus returns,
+       which is when the list is next looked at (Steve, 2 December 2026). document.hasFocus() rather than
+       the window's own focus/blur events, which also fire when the focus moves into a frame inside it. */
+    let autoRefreshDueWhileUnfocused = false;
+    /* A test window is never shown, yet reports the focus, so the test hook swaps this to reach the other case. */
+    let autoRefreshWindowHasFocus = () => document.hasFocus();
+
+    /** What the interval calls; maybeAutoRefreshSearchTick is the tick itself, which tests drive directly. */
+    function autoRefreshTimerFired() {
+      if (!autoRefreshWindowHasFocus()) {
+        autoRefreshDueWhileUnfocused = true;
+        return;
+      }
+      void maybeAutoRefreshSearchTick();
+    }
+
+    /** One tick for all the ticks skipped while unfocused. A tick that steps aside (pointer on the list, a
+        search in flight) loses nothing: the timer's next tick, now focused, comes within the interval. */
+    function catchUpAutoRefreshOnFocus() {
+      if (!autoRefreshDueWhileUnfocused) return;
+      autoRefreshDueWhileUnfocused = false;
+      void maybeAutoRefreshSearchTick();
+    }
+    window.addEventListener('focus', catchUpAutoRefreshOnFocus);
 
     /* True only for the duration of an auto-refresh tick's search. It buys two things the explicit
        routes (F5, the Refresh command, a disk mutation) must not have: renderTable may skip a rebuild
@@ -16699,6 +16727,13 @@
         setupStop: () => everythingSetupStop(),
         autoStart: (sec) => { const e = document.getElementById('autoRefreshSec'); if (e) { e.value = String(sec); } syncAutoRefreshTimer(); },
         autoStop: () => { const e = document.getElementById('autoRefreshSec'); if (e) e.value = '0'; syncAutoRefreshTimer(); },
+        /* The timer's callback and the focus handler, and what the timer takes the window's focus to be: a
+           test window reports the focus although it is never shown. null goes back to document.hasFocus(). */
+        autoTimerFire: () => autoRefreshTimerFired(),
+        autoFocusCatchUp: () => catchUpAutoRefreshOnFocus(),
+        autoFocusAs: (focused) => {
+          autoRefreshWindowHasFocus = focused == null ? () => document.hasFocus() : () => !!focused;
+        },
         configure: (cfg) => {
           const c = cfg || {};
           if (c.baseUrl != null) { const e = document.getElementById('baseUrl'); if (e) e.value = c.baseUrl; }
@@ -16726,6 +16761,7 @@
           searchInFlight,
           pendingDebounce: !!searchDebounceTimer,
           searchRunSeq,
+          autoRefreshDueWhileUnfocused,
           lastRows: lastRows.length,
           tbodyBase: rowCount('tbody'),
           dupBaseIds: BASE_RESULT_IDS.filter((id) => document.querySelectorAll('[id="' + id + '"]').length !== 1),

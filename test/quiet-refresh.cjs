@@ -5,8 +5,9 @@
 // tooltip, and shifted the row under the pointer, which is why the setting sat at Off. A tick now
 // compares what came back against what is on screen and repaints only on a real difference.
 //
-// This guards three things: a tick that finds nothing leaves the DOM nodes alone, a repaint keeps the
-// scroll position, and a file appearing on disk still gets through.
+// This guards four things: a tick that finds nothing leaves the DOM nodes alone, a repaint keeps the
+// scroll position, a file appearing on disk still gets through, and the timer searches only while the
+// window has the focus, catching up once when the focus returns.
 //
 // Run: node test/quiet-refresh.cjs
 
@@ -126,6 +127,43 @@ async function main() {
     check('a new file on disk got through', !!(after && after.hasLate), JSON.stringify(after));
     check('and the table really was rebuilt for it', !!(after && after.stamped < start.rows), JSON.stringify(after));
     check('the scroll position survived that repaint too', !!(after && after.scrollTop === start.scrollTop), 'scrollTop=' + (after && after.scrollTop));
+
+    /* The timer ticks only while the window has the focus, and a tick that came due without it runs when the
+       focus returns. A test window is never shown yet reports the focus, so the hook sets what the timer
+       takes it to be. An interval from the list, with its timer then stopped as fuzz.cjs does, leaves ticks
+       enabled with only this test firing them (a value the list lacks reads as Off, and an Off tick does
+       nothing). */
+    await T('autoStart', 30);
+    await ev('(stopAutoRefreshTimer(), 1)');
+    {
+      await T('autoFocusAs', true);
+      const seqF = (await drv.state()).searchRunSeq;
+      await T('autoTimerFire');
+      await sleep(600);
+      check('with the focus, the timer runs a search', (await drv.state()).searchRunSeq === seqF + 1, `search runs ${seqF} -> ${(await drv.state()).searchRunSeq}`);
+      await T('autoFocusAs', false);
+      const seq0 = (await drv.state()).searchRunSeq;
+      await T('autoTimerFire');
+      await T('autoTimerFire');
+      await sleep(600);
+      const st1 = await drv.state();
+      check('the timer runs no search while the window lacks the focus', st1.searchRunSeq === seq0, `search runs ${seq0} -> ${st1.searchRunSeq}`);
+      check('and remembers that a tick came due', st1.autoRefreshDueWhileUnfocused === true);
+      await T('autoFocusCatchUp');
+      await sleep(600);
+      const st2 = await drv.state();
+      check('the focus returning runs one catch-up search', st2.searchRunSeq === seq0 + 1, `search runs ${seq0} -> ${st2.searchRunSeq}`);
+      check('and clears the due flag', st2.autoRefreshDueWhileUnfocused === false);
+      await T('autoFocusCatchUp');
+      await sleep(400);
+      const st3 = await drv.state();
+      check('a focus with nothing due runs no search', st3.searchRunSeq === seq0 + 1, `search runs -> ${st3.searchRunSeq}`);
+      await T('autoTimerFire');
+      check('a tick due again sets the flag again', (await drv.state()).autoRefreshDueWhileUnfocused === true);
+      await ev(`window.dispatchEvent(new Event('focus')); 1`);
+      check('the window focus event reaches the catch-up', (await drv.state()).autoRefreshDueWhileUnfocused === false);
+      await T('autoFocusAs', null);
+    }
   } catch (e) {
     failures.push('ERROR: ' + (e && e.stack ? e.stack : e));
   } finally {

@@ -310,6 +310,6 @@ If Whippet cannot search through Everything, a **setup card** takes the place of
 
 - **Global hotkey, Quick TODO & owner tags**: the key that shows and hides Whippet, the Quick TODO key, the folder new Quick TODO files go in, and the owner names for `xp` tags.
 - **Search only inside one folder**: keeps every search inside one folder or drive, such as your Windows profile folder.
-- **Auto-refresh**: how often Whippet looks for changes made outside it.
+- **Auto-refresh**: how often Whippet looks for changes made outside it, while its window is the one you are using. While you work in another app it waits; it looks once as soon as you come back.
 - **Search results**: highlight the matching letters, show thumbnails in place of file icons, and show a larger preview when the pointer rests on a file's icon.
 - **Hide the window's title bar** gives the list more room, from the next start. Drag the window by the strip along its top.
