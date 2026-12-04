@@ -89,8 +89,8 @@ $xml = @"
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>$shell</Command>
-      <Arguments>$shellArgs</Arguments>
+      <Command>$env:SystemRoot\System32\wscript.exe</Command>
+      <Arguments>//nologo "$(Join-Path $PSScriptRoot 'run-hidden.vbs')" "$shell" $shellArgs</Arguments>
       <WorkingDirectory>$root</WorkingDirectory>
     </Exec>
   </Actions>
