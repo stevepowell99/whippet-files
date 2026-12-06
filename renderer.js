@@ -9312,8 +9312,12 @@
         tiles.push({ box, fp });
       }
       grid.appendChild(frag);
+      /* Streamed Drive content: each thumbnail downloads the file. Pictures are worth it in a grid opened on
+         purpose (0.7-1.3 s a photo, measured 6 December 2026); video, PDF and Office keep the glyph. */
+      const skipStreamed = (fp) => isStreamedDrivePathForThumb(fp) && !IMAGE_EXT_MIME[thumbExtOf(fp)];
+      const anyStreamed = tiles.some((t) => isStreamedDrivePathForThumb(t.fp));
       const paint = async (t) => {
-        if (isStreamedDrivePathForThumb(t.fp)) return; /* same guard as row thumbs: no hydrating downloads */
+        if (skipStreamed(t.fp)) return;
         const key = thumbKey(t.fp, '', FOLDER_THUMB_REQ_PX);
         const dataUrl = await fetchThumbnail(t.fp, key, FOLDER_THUMB_REQ_PX);
         if (!dataUrl || !t.box.isConnected) return;
@@ -9324,8 +9328,9 @@
         t.box.appendChild(img);
       };
       /* Small folders: paint everything up front. Lazy-loading 20 tiles only bought a grid of glyph
-         placeholders that filled in as you scrolled, which reads as "some thumbnails are missing". */
-      if (tiles.length <= FOLDER_THUMBS_EAGER_MAX || typeof IntersectionObserver !== 'function') {
+         placeholders that filled in as you scrolled, which reads as "some thumbnails are missing".
+         Streamed folders always load lazily, so only tiles near the screen cost a download. */
+      if ((!anyStreamed && tiles.length <= FOLDER_THUMBS_EAGER_MAX) || typeof IntersectionObserver !== 'function') {
         for (const t of tiles) void paint(t);
         return;
       }

@@ -21,6 +21,12 @@ Whippet thumbnails keep stopping after a while and come back on restart. Cause n
 - Drive's provider, loaded in Whippet before a Drive restart or standby, loses its link to Drive; a fresh process works.
 - Predicts: .png and screenshots lose thumbnails, .jpg photos keep them.
 
+## Checked (6 December 2026)
+
+- Steve's report "thumbnails still rarely load even in small folders": a Camera Uploads folder on `G:\Shared drives\`. The grid skipped every file under a shared drive on purpose (no hydrating downloads). Fixed: pictures there now load, lazily; `test/viewer-runner.cjs` guards it.
+- Perf log: zero `thumbnail failing` / `thumbnail timeout` lines since the logging went in on 19 November, across at least five resumes from sleep (23, 26, 28 November; 4, 5 December).
+- Delete this file on 20 December if the log still has no such line.
+
 ## Next
 
 - Steve: press Restart in the search box (main.js now logs image-thumbnail failures).

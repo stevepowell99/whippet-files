@@ -12,6 +12,7 @@
 //   - a kind with no preview names its extension and offers Open and Show in folder;
 //   - no mode block carries a heading of its own;
 //   - a long name truncates in the header, which keeps its buttons inside the pane;
+//   - a picture in a shared-drive (streamed) folder still gets its thumbnail in the Thumbnails grid;
 //   - a PDF in the side pane loads with no plugin toolbar and fitted to the width, and expanded at 150%.
 //
 // Run: node test/viewer-runner.cjs
@@ -54,6 +55,10 @@ async function main() {
   pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   const pdfPath = path.join(root, 'page.pdf');
   fs.writeFileSync(pdfPath, pdf);
+  // A folder the renderer takes for streamed Drive content, by its "\Shared drives\" path.
+  const streamed = path.join(root, 'Shared drives');
+  fs.mkdirSync(streamed, { recursive: true });
+  fs.copyFileSync(path.join(APP_DIR, 'icons', 'whippet-256.png'), path.join(streamed, 'photo.png'));
 
   let drv;
   try {
@@ -172,6 +177,13 @@ async function main() {
       head.text.includes('Copestake') && head.clipped && head.btnW > 0 && head.btnRight <= head.paneRight,
       `a long name truncates and the header's buttons stay in the pane (expand button ends at ${head.btnRight}px, pane at ${head.paneRight}px)`
     );
+
+    // Thumbnails on streamed Drive content: pictures still get theirs (6 December 2026, every tile was a glyph).
+    await waitForRow(streamed, 'rows streamed');
+    await select(streamed);
+    await ev(`(document.querySelector('label[for=optViewerDocThumbs]').click(), 1)`);
+    check(await waitFor(() => ev(`!!document.querySelector('#folderThumbsGrid .folder-thumb-imgwrap img')`), 15000), 'a picture in a shared-drive folder gets its thumbnail in the grid');
+    await ev(`(document.querySelector('label[for=optViewerDocKindDoc]').click(), 1)`);
 
     // PDF fragments.
     await select(pdfPath);
