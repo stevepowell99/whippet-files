@@ -66,6 +66,8 @@ contextBridge.exposeInMainWorld('tagBrowser', {
   movePathsIntoFolder: (payload) => ipcRenderer.invoke('move-paths-into-folder', payload),
   copyPathsIntoFolder: (payload) => ipcRenderer.invoke('copy-paths-into-folder', payload),
   readTextFile: (payload) => ipcRenderer.invoke('read-text-file', payload),
+  everythingContentIndex: () => ipcRenderer.invoke('everything-content-index'),
+  contentSnippet: (payload) => ipcRenderer.invoke('content-snippet', payload),
   readFileBuffer: (payload) => ipcRenderer.invoke('read-file-buffer', payload),
   getThumbnail: (payload) => ipcRenderer.invoke('get-thumbnail', payload),
   readMsgPreview: (payload) => ipcRenderer.invoke('read-msg-preview', payload),

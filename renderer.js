@@ -70,6 +70,8 @@
       runnerViewerOff: 'tagBrowserRunnerViewerOff',
       runnerViewerWidthPx: 'tagBrowserRunnerViewerW',
       runnerWordStarts: 'tagBrowserRunnerWordStarts',
+      /* Search inside files: the typed words are looked for in the text, through Everything's content index. */
+      runnerContentSearch: 'tagBrowserRunnerContentSearch',
       /* Set once Runner's old hide-~ default has been carried over to showing ~ paths ranked down. */
       runnerTildeShownMoved: 'tagBrowserRunnerTildeShownMoved',
     };
@@ -2764,6 +2766,7 @@
       setRunnerOptsPanelOpen(false);
       renderRunnerScopeChip();
       renderRunnerFilterChips();
+      if (runnerContentSearchOn()) void refreshRunnerContentIndex();
       applyRunnerViewerOff();
       applyPaneWidths();
       const split = document.getElementById('splitProps');
@@ -2812,17 +2815,46 @@
       return localStorage.getItem(LS.runnerWordStarts) === '1';
     }
 
+    /** Search inside files: a typed word is looked for in the text (`content:"word"`, `-word` as
+        `!content:"word"`). File types and Everything functions (`dm:today`) keep their meaning. */
+    const RUNNER_ES_FUNCTION = /^!?[\p{L}_-]+:/u;
+    /** The typed words, with a quoted phrase ("foo bar", -"foo bar") kept as one, so a search inside files
+        looks for the words together. Names do not need it: their tokens are rejoined as typed. */
+    function runnerQueryTokens(q) {
+      return String(q || '').match(/[-!^]?"[^"]*(?:"|$)|\S+/g) || [];
+    }
+    function runnerContentTerm(t) {
+      const not = /^[-!](?=\S)/.test(t);
+      const w = t.replace(/^[-!^]/, '').replace(/"/g, '');
+      return w ? { not, w } : null;
+    }
+    /** The words a search inside files looks for, as typed: for the matching line under each row. */
+    function runnerContentTerms(q) {
+      const out = [];
+      for (const t of runnerQueryTokens(q)) {
+        if (runnerTypeToken(t) || RUNNER_ES_FUNCTION.test(t)) continue;
+        const ct = runnerContentTerm(t);
+        if (ct && !ct.not) out.push(ct.w);
+      }
+      return out;
+    }
+
     /** Google-style exclusion: a leading -word becomes Everything's !word. Typed file types become one
-        `ext:` filter (any of them) and one `!ext:` (none of them). `^word` matches at word starts only. */
+        `ext:` filter (any of them) and one `!ext:` (none of them). `^word` matches at word starts only.
+        With Search inside files on, the words are looked for in the text instead (runnerContentTerm). */
     function runnerQueryForEverything(q) {
       const out = [];
       const types = [];
       const notTypes = [];
       const starts = runnerWordStartsOnly();
-      for (const t of String(q || '').split(/\s+/).filter(Boolean)) {
+      const inside = runnerContentSearchOn();
+      for (const t of inside ? runnerQueryTokens(q) : String(q || '').split(/\s+/).filter(Boolean)) {
         const ty = runnerTypeToken(t);
         if (ty) (ty.not ? notTypes : types).push(ty.ext);
-        else if (t.startsWith('^') && RUNNER_PLAIN_WORD.test(t.slice(1))) out.push(runnerWordStartTerm(t.slice(1)));
+        else if (inside && !RUNNER_ES_FUNCTION.test(t)) {
+          const ct = runnerContentTerm(t);
+          if (ct) out.push((ct.not ? '!' : '') + 'content:"' + ct.w + '"');
+        } else if (t.startsWith('^') && RUNNER_PLAIN_WORD.test(t.slice(1))) out.push(runnerWordStartTerm(t.slice(1)));
         else if (starts && RUNNER_PLAIN_WORD.test(t)) out.push(runnerWordStartTerm(t));
         else out.push(t.replace(/^-(?=\S)/, '!'));
       }
@@ -3039,15 +3071,18 @@
       /* File types stay outside the name-only group, so `budget ext:xlsx` asks for names with budget. */
       const positive = toks.filter((t) => !t.startsWith('!') && !/^ext:/i.test(t)).join(' ');
       const negative = toks.filter((t) => t.startsWith('!') || /^ext:/i.test(t)).join(' ');
+      /* Searching inside files, the words are not in the names, and Temp is not in the content index: only the
+         stars and used paths below are asked for. */
+      const names = !runnerContentSearchOn();
       /* Name matches, so the main fetch's newest 300 (mostly path matches for a common word) cannot crowd
          them out. nopath:<...> also takes groups, | and regex: terms (checked against Everything 1.5). */
-      if (runnerSort === 'smart' && positive && options.pathSearch && !/^nopath:/i.test(q)) {
+      if (names && runnerSort === 'smart' && positive && options.pathSearch && !/^nopath:/i.test(q)) {
         ask(everythingSearchTextForUi(ceilingNorms, rootFolder, ('nopath:<' + positive + '> ' + negative).trim(), recursive), cap);
       }
       /* Names that are exactly the typed words, so an old `map.json` is not lost among 50,000 newer names
          that merely contain "map" (353 exact against 49,966; 0.07-0.11s cold, about 0 warm). */
       const plainToks = toks.filter((t) => !t.startsWith('!') && !/^ext:/i.test(t));
-      if (runnerSort === 'smart' && plainToks.length && plainToks.every((t) => RUNNER_PLAIN_WORD.test(t))) {
+      if (names && runnerSort === 'smart' && plainToks.length && plainToks.every((t) => RUNNER_PLAIN_WORD.test(t))) {
         const stem = plainToks.join(' ').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         ask(
           everythingSearchTextForUi(
@@ -3068,7 +3103,7 @@
         ask(list + ' ' + base, pins.length);
       }
       /* Temp hits, which every other query leaves out; smart order only, where they rank down. */
-      if (runnerSort === 'smart' && q && !runnerHideTempOn() && runnerLeavesOutTemp(rootFolder)) {
+      if (names && runnerSort === 'smart' && q && !runnerHideTempOn() && runnerLeavesOutTemp(rootFolder)) {
         const tempDir = await runnerUserTempDir();
         if (tempDir) ask(everythingSearchTextForUi(ceilingNorms, rootFolder, queryForEs, recursive, { tempDir }), RUNNER_RANK.tempFetch);
         else searchDebugLog('runner.extraRows.noTempDir', { runId });
@@ -3487,6 +3522,64 @@
       void runSearchNow();
     }
 
+    /* Search inside files: Everything's `content:`, answered from its content index (Everything's own setting,
+       per machine). What the index covers comes from main (everything-content-index), kept here for the chip
+       and the empty-list line, and asked again when the switch goes on and when the window takes the focus. */
+    function runnerContentSearchOn() {
+      return localStorage.getItem(LS.runnerContentSearch) === '1';
+    }
+
+    let runnerContentIndex = null;
+    async function refreshRunnerContentIndex() {
+      const tb = window.tagBrowser;
+      if (!tb || typeof tb.everythingContentIndex !== 'function') return;
+      try {
+        runnerContentIndex = await tb.everythingContentIndex();
+      } catch {
+        runnerContentIndex = null;
+      }
+      if (runnerContentSearchOn()) renderRunnerFilterChips();
+    }
+
+    function runnerToggleContentSearch() {
+      if (runnerContentSearchOn()) localStorage.removeItem(LS.runnerContentSearch);
+      else localStorage.setItem(LS.runnerContentSearch, '1');
+      selectAfterSearchKey = null;
+      void refreshRunnerContentIndex();
+      void runSearchNow();
+    }
+
+    /** Why a search inside files here cannot find everything, in a few words, or '' when the index covers it:
+        the index is off, the current folder lies outside it, or a typed file type is not one it reads. */
+    function runnerContentCoverageGap() {
+      const ix = runnerContentIndex;
+      if (!ix) return '';
+      if (!ix.ok || !ix.enabled) return "Everything is not indexing file contents";
+      const scope = normalizeFolderPathForEverything(currentFolderPath.trim()).replace(/[/\\]+$/, '');
+      const under = (p, root) => pathIsUnderOrEqualFolder(p, root);
+      if (scope && ix.folders.length) {
+        const inside = ix.folders.some((f) => under(scope, f)) && !ix.excludeFolders.some((f) => under(scope, f));
+        const holds = ix.folders.some((f) => under(f, scope));
+        if (!inside && !holds) return 'this folder is not in the index';
+      }
+      const types = runnerQueryTypes(document.getElementById('query')?.value || '');
+      if (types.length && ix.files.length) {
+        const pats = ix.files.map((p) => p.toLowerCase());
+        const missing = types.filter((t) => !pats.some((p) => p === '*.' + t || p === '*.*' || p === '*'));
+        if (missing.length === types.length) return '.' + missing.join(', .') + ' files are not in the index';
+      }
+      return '';
+    }
+
+    /** What Everything's content index covers, for a tooltip and the empty-list line. */
+    function runnerContentCoverageText() {
+      const ix = runnerContentIndex;
+      if (!ix || !ix.ok || !ix.enabled) return "Everything is not indexing file contents on this machine (Everything's Options: Indexes, Content).";
+      const folders = ix.folders.length ? ix.folders.join(', ') : 'every indexed folder';
+      const files = ix.files.length ? ix.files.join(' ') : 'every file type';
+      return "Everything's content index covers " + files + ' in ' + folders + '.';
+    }
+
     function runnerToggleTemp() {
       if (runnerHideTempOn()) localStorage.removeItem(LS.runnerHideTemp);
       else localStorage.setItem(LS.runnerHideTemp, '1');
@@ -3617,6 +3710,7 @@
       { id: 'folders', group: 'Show', label: 'Folders only', isOn: () => isFoldersOnly(), run: () => runnerSetContent(isFoldersOnly() ? 'all' : 'folders') },
       { id: 'files', group: 'Show', label: 'Files only', isOn: () => isFilesOnly(), run: () => runnerSetContent(isFilesOnly() ? 'all' : 'files') },
       { id: 'viewer', group: 'Show', label: 'The Viewer', isOn: () => !runnerViewerOff(), run: () => runnerToggleViewer() },
+      { id: 'inside', group: 'Match', label: 'Search inside files (the words in their text, from Everything’s content index)', isOn: () => runnerContentSearchOn(), run: () => runnerToggleContentSearch() },
       { id: 'this-folder', group: 'Match', label: 'Search this folder only (not its subfolders)', isOn: () => runnerThisFolderOnlyOn(), run: () => runnerToggleThisFolderOnly() },
       { id: 'path', group: 'Match', label: 'Match path (off: names only)', isOn: () => runnerOptOn('optPath'), run: () => runnerToggleMatchPath() },
       { id: 'word', group: 'Match', label: 'Whole words only', isOn: () => runnerOptOn('optWholeWord'), run: () => toggleMatchOption('optWholeWord') },
@@ -3690,6 +3784,7 @@
         thisFolderOnly: localStorage.getItem(LS.runnerThisFolderOnly) === '1',
         starredOnly: localStorage.getItem(LS.runnerStarredOnly) === '1',
         wordStarts: runnerWordStartsOnly(),
+        contentSearch: runnerContentSearchOn(),
         hideTemp: runnerHideTempOn(),
         deadline: activeDeadlineRange || '',
         showHiddenUntil: !!showHiddenUntil,
@@ -3703,6 +3798,7 @@
         thisFolderOnly: !!f.thisFolderOnly,
         starredOnly: !!f.starredOnly,
         wordStarts: !!f.wordStarts,
+        contentSearch: !!f.contentSearch,
         hideTemp: !!f.hideTemp,
         deadline: DEADLINE_RANGE_IDS.includes(f.deadline) ? f.deadline : '',
         showHiddenUntil: !!f.showHiddenUntil,
@@ -3745,6 +3841,7 @@
       const notWanted = core.excludedTagKeys.map((k) => 'not ' + word(k));
       if (wanted.length || notWanted.length) parts.push((wanted.length ? 'tagged ' : '') + [...wanted, ...notWanted].join(core.tagFilterCombineOr ? ' or ' : ' and '));
       if (core.recencyFilter !== 'all') parts.push('last ' + (RUNNER_RECENCY_WORDS[core.recencyFilter] || core.recencyFilter));
+      if (savedSearchFilters(s).contentSearch) parts.push('inside files');
       return parts.join(', ');
     }
 
@@ -3793,6 +3890,8 @@
       flag(LS.runnerThisFolderOnly, f.thisFolderOnly);
       flag(LS.runnerStarredOnly, f.starredOnly);
       flag(LS.runnerWordStarts, f.wordStarts);
+      flag(LS.runnerContentSearch, f.contentSearch);
+      if (f.contentSearch) void refreshRunnerContentIndex();
       flag(LS.runnerHideTemp, f.hideTemp);
       activeDeadlineRange = f.deadline;
       persistDeadlineFilter();
@@ -3922,6 +4021,19 @@
         choices: (cmd) => cmd.id === 'folders' || cmd.id === 'files',
       },
       {
+        id: 'inside',
+        icon: 'fa-file-lines',
+        on: () => runnerContentSearchOn(),
+        label: () => {
+          const gap = runnerContentCoverageGap();
+          return 'Searching inside files' + (gap ? ': ' + gap : '');
+        },
+        title: () => runnerContentCoverageText(),
+        reset: () => runnerToggleContentSearch(),
+        choices: runnerMatchChoices,
+        multi: true,
+      },
+      {
         id: 'path',
         icon: 'fa-route',
         on: () => !runnerOptOn('optPath'),
@@ -4046,6 +4158,8 @@
       const parts = [head];
       const chips = runnerActiveFilterChips().filter((c) => c.narrows !== false).map((c) => c.label());
       if (chips.length) parts.push((chips.length === 1 ? 'Filter on: ' : 'Filters on: ') + chips.join(', '));
+      /* An empty search inside files may only mean the files are outside the index. */
+      if (runnerContentSearchOn() && q) parts.push(runnerContentCoverageText());
       if (folder) parts.push('Enter: search everywhere');
       return parts.join(' · ');
     }
@@ -4118,7 +4232,7 @@
         if (c.choices) {
           chip.classList.add('tagfox-runner-filter-chip--menu');
           chip.classList.toggle('tagfox-runner-filter-chip--open', runnerOptsPanelOpen && runnerOptsChip?.id === c.id);
-          chip.title = 'Click to choose another';
+          chip.title = (c.title ? c.title() + '\n' : '') + 'Click to choose another';
           const caret = document.createElement('i');
           caret.className = 'fa-solid fa-caret-down tagfox-runner-filter-chip-caret';
           caret.setAttribute('aria-hidden', 'true');
@@ -4157,6 +4271,7 @@
       for (const k of Object.keys(searchOpts)) runnerSetOpt(k, d[k]);
       localStorage.removeItem(LS.runnerHideTemp);
       localStorage.removeItem(LS.runnerWordStarts);
+      localStorage.removeItem(LS.runnerContentSearch);
       localStorage.removeItem(LS.runnerStarredOnly);
       localStorage.removeItem(LS.runnerThisFolderOnly);
       activeTagKeys.clear();
@@ -4586,6 +4701,8 @@
         run: () => focusQueryBox(true),
       },
       /* Ctrl+B, Ctrl+I and Ctrl+U are Everything's own keys for these three. */
+      /* VS Code's Find in Files. */
+      { group: 'Search', keys: ['Ctrl+Shift+F'], does: 'Search inside files, on or off: the words are looked for in the text of files', cmd: 'inside', when: (c) => c.mod && !c.alt && c.shift && c.k === 'f', menus: true },
       { group: 'Search', keys: ['Ctrl+B'], does: 'Whole words only, on or off', cmd: 'word', when: (c) => c.ctrl('b') },
       { group: 'Search', keys: ['Ctrl+I'], does: 'Match case, on or off', cmd: 'case', when: (c) => c.ctrl('i') },
       { group: 'Search', keys: ['Ctrl+U'], does: 'Match path, on or off (off: names only)', cmd: 'path', when: (c) => c.ctrl('u') },
@@ -5037,7 +5154,10 @@
       /* The breadcrumb's room changes with the window, the Viewer's width and the row being shown at all. */
       const crumbs = document.getElementById('breadcrumbBar');
       if (crumbs && typeof ResizeObserver === 'function') new ResizeObserver(() => fitRunnerBreadcrumb()).observe(crumbs);
-      window.addEventListener('focus', () => refreshRunnerWindowsRecent());
+      window.addEventListener('focus', () => {
+        refreshRunnerWindowsRecent();
+        if (runnerContentSearchOn()) void refreshRunnerContentIndex();
+      });
     }
 
     function scheduleSearch() {
@@ -9596,6 +9716,8 @@
       const raw = String(qRaw || '').trim();
       if (!raw) return raw;
       if (searchOpts.optPath) return raw;
+      /* Names only means nothing to a search of the text. */
+      if (runnerContentSearchOn()) return raw;
       if (/^nopath:/i.test(raw)) return raw;
       if (/<|>/.test(raw)) return raw;
       return 'nopath:<' + raw + '>';
@@ -13031,6 +13153,59 @@
         if (ms >= PERF_SLOW_MS) searchDebugLog('perf.slow', { label: 'render.table', ms, rows: lastRows.length, dom });
       }
     }
+    /* Search inside files: under each file row, the line it matched. Main reads it (content-snippet) for the rows
+       drawn, three at a time; a row redrawn before its answer comes is skipped, and answers are kept by path,
+       modified time, words and match settings, so a redraw paints them at once. */
+    const runnerSnippetCache = new Map();
+    let runnerSnippetQueue = [];
+    let runnerSnippetBusy = 0;
+    function runnerSnippetKey(fp, mtime, terms) {
+      return [searchOpts.optCase ? 1 : 0, searchOpts.optDiacritics ? 1 : 0, terms.join('\u0001'), pathNormKey(fp), mtime || ''].join('\n');
+    }
+    function paintRunnerSnippet(el, s) {
+      el.textContent = '';
+      const shown = !!(s && s.ok && !s.none && s.match);
+      el.classList.toggle('d-none', !shown);
+      if (!shown) return;
+      const m = document.createElement('mark');
+      m.textContent = s.match;
+      el.append(s.before || '', m, s.after || '');
+    }
+    function runnerContentSnippetEl(fp, mtime, terms) {
+      const el = document.createElement('div');
+      el.className = 'tagfox-content-snippet d-none';
+      const key = runnerSnippetKey(fp, mtime, terms);
+      el.dataset.snippetKey = key;
+      if (runnerSnippetCache.has(key)) paintRunnerSnippet(el, runnerSnippetCache.get(key));
+      else runnerSnippetQueue.push({ el, key, fp, terms });
+      return el;
+    }
+    function pumpRunnerSnippets() {
+      const tb = window.tagBrowser;
+      if (!tb || typeof tb.contentSnippet !== 'function') return;
+      while (runnerSnippetBusy < 3 && runnerSnippetQueue.length) {
+        const job = runnerSnippetQueue.shift();
+        if (!job.el.isConnected) continue;
+        if (runnerSnippetCache.has(job.key)) {
+          paintRunnerSnippet(job.el, runnerSnippetCache.get(job.key));
+          continue;
+        }
+        runnerSnippetBusy++;
+        tb.contentSnippet({ fullPath: job.fp, terms: job.terms, matchCase: !!searchOpts.optCase, matchAccents: !!searchOpts.optDiacritics })
+          .catch(() => null)
+          .then((r) => {
+            if (runnerSnippetCache.size > 2000) runnerSnippetCache.clear();
+            runnerSnippetCache.set(job.key, r && r.ok ? r : { ok: false });
+            for (const el of document.querySelectorAll('#tbody .tagfox-content-snippet'))
+              if (el.dataset.snippetKey === job.key) paintRunnerSnippet(el, runnerSnippetCache.get(job.key));
+          })
+          .finally(() => {
+            runnerSnippetBusy--;
+            pumpRunnerSnippets();
+          });
+      }
+    }
+
     function renderTableImpl() {
       const tbody = document.getElementById('tbody');
       tbody.querySelectorAll('[data-bs-toggle="tooltip"], .results-td-actions-inner [title], .results-td-actions-inner [data-bs-original-title]').forEach((el) => {
@@ -13053,11 +13228,13 @@
       resetThumbObserver();
       hideHoverPreview(); /* its row is about to go, with no mouseout to say so */
       tbody.innerHTML = '';
+      runnerSnippetQueue = [];
       const rowsForDisplay = listRowsForUi();
       renderRunnerFilterChips();
       renderRunnerRankNote();
       /* Highlight #query in name/path when enabled (Settings). */
       const qTrim = (document.getElementById('query')?.value || '').trim();
+      const contentTerms = runnerContentSearchOn() ? runnerContentTerms(qTrim) : [];
       const queryNeedle = isHighlightMatchedNamesOn() && qTrim ? qTrim : null;
       /* Each star's place in the stars list, 1-based: the first nine carry their Ctrl+Shift number on the star. */
       const starPlace = new Map(loadFavouriteFolders().map((p, i) => [pathNormKey(p), i + 1]));
@@ -13109,6 +13286,7 @@
         const tdName = document.createElement('td');
         tdName.className = 'min-w-0';
         tdName.appendChild(renderNameCell(row, parsedName, queryNeedle));
+        if (contentTerms.length && !rowIsFolder(row)) tdName.appendChild(runnerContentSnippetEl(fp, modifiedTimeMs(row), contentTerms));
         const nameTipLines = [parsedName.pretty];
         if (parsedName.tags.length) {
           nameTipLines.push(
@@ -13471,6 +13649,7 @@
       renderRunnerEmptyNote();
       updateResultsLoadMoreUi();
       scheduleFolderChildCountsForVisibleResultsRows();
+      pumpRunnerSnippets();
       lastRenderedTableSig = resultsTableRenderSignature();
       runAfterNextLayoutPaint(() => maybeAutoFillResultsUntilScrollable());
     }

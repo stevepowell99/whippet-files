@@ -118,6 +118,13 @@ Whippet does not search the disk itself. It asks [Everything](https://www.voidto
 - Everything's own search language works too: `a|b` for either word, `"exact phrase"`, the `*` and `?` wildcards, `size:>1mb`, `dm:today` and more. See [Everything's searching guide](https://www.voidtools.com/support/everything/searching/).
 - When nothing matches, a line in the list says what was searched: the folder, the text and any filter. Inside a folder, `Enter` then searches everywhere for the same text.
 
+### Searching inside files
+
+- `Ctrl`+`Shift`+`F`, or the `/` command **Search inside files**, looks for the words in the text of files instead of their names, so a fragment you half remember (`valuati`) finds the document it is in, wherever that is. Under each file, the line it matched shows with the words marked.
+- A chip, **Searching inside files**, says the switch is on, and the same key or the chip's × turns it off. File types (`.docx`), a minus (`-draft`), folders, tags and recency work as usual.
+- Quotes work as they do in a web search: `"causal mapping"` finds the two words together and in that order, while `causal mapping` finds files with both words anywhere in them. `-"first draft"` leaves out files containing the phrase.
+- The text comes from Everything's content index, which has to be switched on in Everything itself: **Tools**, **Options**, **Indexes**, **Content**, with the folders and file types to read (Markdown files are not on Everything's own list: add `*.md`). Point at the chip to see what the index covers. When the folder you are in, or the file type you typed, is outside it, the chip says so, since Whippet can then find nothing there.
+
 ### How the list is ordered
 
 - Files whose **name** matches come before files that match only by the folder they are in. A whole word ranks above the start of a word, which ranks above a match in the middle of one.

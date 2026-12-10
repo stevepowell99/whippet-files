@@ -4787,6 +4787,125 @@ ipcMain.handle('read-doc-text', async (_event, { fullPath }) => {
   }
 });
 
+/* Search inside files: Everything answers `content:` over HTTP from its content index alone, so a folder or a
+   file type outside the index comes back empty rather than unsearched. The window reads what the index covers
+   from here and says so. The 1.5 beta drops the alpha's suffix (Everything.ini), so that name is read first,
+   as scripts/autostart.ps1 does for Plugins.ini. */
+let everythingContentIndexCache = null;
+ipcMain.handle('everything-content-index', async () => {
+  if (everythingContentIndexCache && Date.now() - everythingContentIndexCache.at < 30e3) return everythingContentIndexCache.info;
+  const dir = path.join(process.env.APPDATA || '', 'Everything');
+  let info = { ok: false, found: '', enabled: false, folders: [], excludeFolders: [], files: [], excludeFiles: [] };
+  for (const name of ['Everything.ini', 'Everything-1.5a.ini']) {
+    let text;
+    try {
+      text = await fs.readFile(path.join(dir, name), 'utf8');
+    } catch {
+      continue;
+    }
+    const get = (key) => {
+      const m = new RegExp('^' + key + '=(.*)$', 'm').exec(text);
+      return m ? m[1].trim() : '';
+    };
+    /* Folder lists are comma-separated, a path in quotes when it holds a comma; file lists use semicolons. */
+    const folderList = (v) => (v.match(/"[^"]*"|[^,]+/g) || []).map((s) => s.replace(/^"|"$/g, '').trim()).filter(Boolean);
+    const fileList = (v) => v.split(/[;,]/).map((s) => s.trim()).filter(Boolean);
+    info = {
+      ok: true,
+      found: path.join(dir, name),
+      enabled: get('content_indexing_enabled') === '1',
+      folders: folderList(get('content_indexing_include_only_folders')),
+      excludeFolders: folderList(get('content_indexing_exclude_folders')),
+      files: fileList(get('content_indexing_include_only_files')),
+      excludeFiles: fileList(get('content_indexing_exclude_files')),
+    };
+    break;
+  }
+  everythingContentIndexCache = { at: Date.now(), info };
+  return info;
+});
+
+/** Case and accents folded for matching, in any script: accents by Unicode decomposition, case by the locale. */
+function foldForMatch(s, matchCase, matchAccents) {
+  let t = String(s);
+  if (!matchAccents) t = t.normalize('NFD').replace(/\p{M}/gu, '');
+  if (!matchCase) t = t.toLocaleLowerCase();
+  return t;
+}
+
+/**
+ * The line of a file that a search inside files matched, for the row: the first line holding every term, else
+ * the first holding any. Everything does not return it, so it is read here, for the rows on screen only.
+ * Returns { ok, before, match, after } (the match as written in the file), or { ok: true, none: true }.
+ */
+ipcMain.handle('content-snippet', async (_event, { fullPath, terms, matchCase, matchAccents }) => {
+  const fp = path.normalize(String(fullPath || ''));
+  const want = (Array.isArray(terms) ? terms : []).map((t) => foldForMatch(t, matchCase, matchAccents)).filter(Boolean);
+  if (!fp || !want.length) return { ok: false, error: 'Missing path or terms' };
+  try {
+    const st = await fs.stat(fp);
+    if (!st.isFile()) return { ok: false, error: 'Not a file' };
+    let text;
+    if (/\.(docx|doc)$/i.test(fp)) {
+      if (st.size > 50 * 1024 * 1024) return { ok: false, error: 'Too large to read' };
+      const WordExtractor = require('word-extractor');
+      text = String((await new WordExtractor().extract(fp)).getBody() || '');
+    } else {
+      if (st.size > 30 * 1024 * 1024) return { ok: false, error: 'Too large to read' };
+      text = await fs.readFile(fp, 'utf8');
+    }
+    let line = null;
+    let anyLine = null;
+    for (const ln of text.split(/\r?\n/)) {
+      const f = foldForMatch(ln, matchCase, matchAccents);
+      const n = want.filter((w) => f.includes(w)).length;
+      if (n === want.length) {
+        line = ln;
+        break;
+      }
+      if (n && anyLine === null) anyLine = ln;
+    }
+    line = line ?? anyLine;
+    if (line === null) return { ok: true, none: true };
+    /* Fold one character at a time, so a position in the folded line maps back to the line as written even
+       where folding changes the length (decomposed Hangul, a dotted capital I). */
+    const chars = Array.from(line);
+    let folded = '';
+    const origAt = [];
+    let at = 0;
+    for (const ch of chars) {
+      const f = foldForMatch(ch, matchCase, matchAccents);
+      for (let i = 0; i < f.length; i++) origAt.push(at);
+      folded += f;
+      at += ch.length;
+    }
+    origAt.push(at);
+    let best = -1;
+    let bestLen = 0;
+    for (const w of want) {
+      const i = folded.indexOf(w);
+      if (i >= 0 && (best < 0 || i < best)) {
+        best = i;
+        bestLen = w.length;
+      }
+    }
+    if (best < 0) return { ok: true, none: true };
+    const s = origAt[best];
+    const e = origAt[Math.min(best + bestLen, origAt.length - 1)];
+    const from = Math.max(0, s - 60);
+    const to = Math.min(line.length, e + 140);
+    const tidy = (x) => x.replace(/\s+/g, ' ');
+    return {
+      ok: true,
+      before: (from > 0 ? '…' : '') + tidy(line.slice(from, s)).replace(/^\s+/, ''),
+      match: line.slice(s, e),
+      after: tidy(line.slice(e, to)).replace(/\s+$/, '') + (to < line.length ? '…' : ''),
+    };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+});
+
 ipcMain.handle('open-google-workspace-window', async (event, { url, label }) => {
   const parent = BrowserWindow.fromWebContents(event.sender);
   return openWebEditorWindow(parent, url, 'googleWorkspace', { label });

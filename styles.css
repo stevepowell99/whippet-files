@@ -2103,6 +2103,21 @@ body.tagfox-runner #navbarDidYouKnow .tagfox-navbar-tip-kbd {
   color: var(--tb-accent);
   font-size: 0.72rem;
 }
+/* Search inside files: the line a file matched, under its name (runnerContentSnippetEl). */
+.tagfox-content-snippet {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--bs-secondary-color);
+  font-size: 0.8rem;
+  line-height: 1.25;
+}
+.tagfox-content-snippet mark {
+  padding: 0 0.1rem;
+  border-radius: 0.2rem;
+  color: var(--bs-body-color);
+  background: color-mix(in srgb, var(--tb-accent) 25%, transparent);
+}
 /* A chip with other values to choose from opens them on a click (openRunnerChipMenu). */
 .tagfox-runner-filter-chip--menu {
   cursor: pointer;

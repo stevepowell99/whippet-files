@@ -3,6 +3,8 @@
 //     puts the default back; with the defaults there are no chips; a click on the sort chip lists the other
 //     sort orders, and a pick switches to it; a click on an on/off chip lists the switches of its kind and
 //     stays open while they are set;
+//   - Ctrl+Shift+F searches inside files: the words go to Everything as content terms, the chip says when the
+//     folder is outside the content index, and the matching line folds case and accents in any script;
 //   - checkboxes come back once two or more rows are checked (Shift+Down), and Esc drops them again;
 //   - Enter straight after typing, inside the search's wait, acts on the new search's top row, not on the
 //     row that was selected before;
@@ -180,6 +182,47 @@ async function main() {
     s = await R();
     check(!s.chips.length && !(await panelItems()), `switching off the chip's own setting takes the chip and its list away (${s.chips.join(', ')})`);
 
+    // Search inside files: Ctrl+Shift+F, the words sent as content terms, and the chip saying the test folder
+    // is outside Everything's content index (it lies under the app's _tmp, which no index here covers).
+    await focusBox();
+    await key('F', 'KeyF', 70, 2 | 8);
+    await drv.settle('ctrl shift f');
+    await drv.T('setQuery', 'zeta -omega');
+    await drv.T('runSearchNow');
+    await drv.settle('inside query');
+    s = await R();
+    check(s.chips.includes('inside') && /content:"zeta"/.test(s.sent) && /!content:"omega"/.test(s.sent), `Ctrl+Shift+F searches inside files: the words go as content terms (${s.sent})`);
+    await drv.T('setQuery', '"zeta eta" -"omega psi"');
+    await drv.T('runSearchNow');
+    await drv.settle('inside phrase');
+    s = await R();
+    check(/ content:"zeta eta" !content:"omega psi"/.test(s.sent), `a quoted phrase is looked for whole, as are its exclusions (${s.sent})`);
+    await sleep(300);
+    const insideLabel =await drv.ev(`document.querySelector('#runnerFilterChips [data-filter-id="inside"]')?.textContent || ''`);
+    check(/:/.test(insideLabel), `the chip says when the folder is outside the content index ("${insideLabel}")`);
+    const snipFile = path.join(root, 'snippet' + tag + '.txt');
+    fs.writeFileSync(snipFile, 'first line\nLe rapport d’Évaluation   finale\n평가 보고서 끝\n', 'utf8');
+    const snip = (terms, matchAccents = false) =>
+      drv.ev(`window.tagBrowser.contentSnippet(${JSON.stringify({ fullPath: snipFile, terms, matchCase: false, matchAccents })})`);
+    let sn = await snip(['evaluat']);
+    check(sn && sn.match === 'Évaluat' && /rapport d’$/.test(sn.before) && /^ion finale$/.test(sn.after), `the matching line folds case and accents and keeps the text as written (${JSON.stringify(sn)})`);
+    sn = await snip(['rapport d’evaluation']);
+    check(sn && sn.match === 'rapport d’Évaluation', `a phrase is marked whole in the matching line (${JSON.stringify(sn)})`);
+    sn = await snip(['보고']);
+    check(sn && sn.match === '보고' && sn.before === '평가 ', `and finds words in other scripts (${JSON.stringify(sn)})`);
+    sn = await snip(['evaluat'], true);
+    check(sn && sn.none, `with Accents must match on, an unaccented word does not match (${JSON.stringify(sn)})`);
+    fs.unlinkSync(snipFile); // later checks count rows in this folder
+    await focusBox();
+    await key('F', 'KeyF', 70, 2 | 8);
+    await drv.T('runSearchNow');
+    await drv.settle('ctrl shift f off');
+    s = await R();
+    check(!s.chips.includes('inside') && !/content:/.test(s.sent), `Ctrl+Shift+F again goes back to names (${s.sent})`);
+    await drv.T('setQuery', '');
+    await drv.T('runSearchNow');
+    await drv.settle('clear after inside');
+
     // Checkboxes once a multi-selection starts.
     const cbShown = () => drv.ev(`(() => { const td = document.querySelector('#tbody tr td.results-td-cb'); return !!td && getComputedStyle(td).display !== 'none' && td.getBoundingClientRect().width > 0; })()`);
     await focusBox();
@@ -194,10 +237,13 @@ async function main() {
     check(s.checked === 1 && s.escStep === 'checks' && !(await cbShown()), `Esc drops the multi-selection and the checkboxes (${s.checked} checked)`);
 
     // Enter inside the search's wait acts on the new search.
+    /* Up or Down, whichever way alphadir is: folders made in the same few milliseconds do not keep one order. */
     for (let i = 0; i < 15; i++) {
       s = await R();
       if (norm(s.selected) === norm(alpha)) break;
-      await key('ArrowDown', 'ArrowDown', 40);
+      const at = (p) => s.rows.findIndex((r) => norm(r) === norm(p));
+      if (at(alpha) >= 0 && at(alpha) < at(s.selected)) await key('ArrowUp', 'ArrowUp', 38);
+      else await key('ArrowDown', 'ArrowDown', 40);
     }
     check(norm((await R()).selected) === norm(alpha), 'set up: a different folder is selected first');
     await drv.send('Input.insertText', { text: 'racefolder' + tag });
@@ -235,8 +281,12 @@ async function main() {
     await waitRows((x) => x.rows.length >= 40, 'many');
     await focusBox();
     await drv.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Control', code: 'ControlLeft', windowsVirtualKeyCode: 17, modifiers: 2 });
-    await sleep(700);
-    const hints = await drv.ev(`Array.from(document.querySelectorAll('#tbody tr[data-runner-n]')).map((tr) => tr.dataset.rowPath)`);
+    /* The numbers come 450 ms into the hold; wait for them rather than look once, which a busy machine misses. */
+    let hints = [];
+    for (let i = 0; i < 20 && hints.length < 9; i++) {
+      await sleep(100);
+      hints = await drv.ev(`Array.from(document.querySelectorAll('#tbody tr[data-runner-n]')).map((tr) => tr.dataset.rowPath)`);
+    }
     await drv.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Control', code: 'ControlLeft', windowsVirtualKeyCode: 17, modifiers: 0 });
     await sleep(100);
     const hintsAfter = await drv.ev(`document.querySelectorAll('#tbody tr[data-runner-n]').length`);

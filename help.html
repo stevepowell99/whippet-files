@@ -133,7 +133,7 @@
               <li>Type <code>/</code> in the search box for a list of commands: sort orders, filters, tags, match settings, <strong>Settings</strong> and more. Type a few letters to find one (<code>/size</code>, <code>/todo</code>), choose with <code>↑</code> and <code>↓</code>, and press <code>Enter</code>. A command that has a key of its own shows it at the right.</li>
               <li><strong>Options</strong>, the second faint button at the right of the search box, or <code>Alt</code>+<code>O</code>, shows the same commands as buttons.</li>
               <li>Every filter or setting that differs from the usual shows as a chip under the search box, such as <strong>Modified in the last day</strong> or <strong>Folders only</strong>. Click a chip&#39;s × to undo it. If the list is empty, the chips are the first place to look.</li>
-              <li>A chip with a small ▾ offers the other choices for the same setting: click <strong>Sorted by date</strong> to sort by name or size instead, <strong>Modified in the last day</strong> for a week or a month, or a <strong>Tagged</strong> chip to add or drop tags.</li>
+              <li>Click a chip for the other choices of the same setting: <strong>Sorted by date</strong> offers name or size instead, <strong>Modified in the last day</strong> a week or a month, and a <strong>Tagged</strong> chip lets you add or drop tags. An on/off chip, such as <strong>Hiding ~ paths</strong> or <strong>Whole words only</strong>, lists the switches of its kind (what to show or hide, how to match), and stays open while you set several.</li>
               <li><code>Ctrl</code>+<code>R</code> limits the list to what changed recently: the last hour, then a day, a week, a month, a year, and then any time again, a step a press. <code>Ctrl</code>+<code>Shift</code>+<code>R</code> steps back.</li>
               <li><strong>Folders only</strong> and <strong>Files only</strong>, under <code>/</code>, do what they say.</li>
               <li><strong>Search this folder only</strong> keeps a search to the current folder&#39;s own contents, without the folders inside it.</li>
@@ -147,6 +147,13 @@
               <li><code>Ctrl</code>+<code>B</code> matches whole words only, and <code>Ctrl</code>+<code>I</code> makes capital letters count.</li>
               <li>Everything&#39;s own search language works too: <code>a|b</code> for either word, <code>&quot;exact phrase&quot;</code>, the <code>*</code> and <code>?</code> wildcards, <code>size:&gt;1mb</code>, <code>dm:today</code> and more. See <a href="https://www.voidtools.com/support/everything/searching/">Everything&#39;s searching guide</a>.</li>
               <li>When nothing matches, a line in the list says what was searched: the folder, the text and any filter. Inside a folder, <code>Enter</code> then searches everywhere for the same text.</li>
+              </ul>
+              <h3>Searching inside files</h3>
+              <ul>
+              <li><code>Ctrl</code>+<code>Shift</code>+<code>F</code>, or the <code>/</code> command <strong>Search inside files</strong>, looks for the words in the text of files instead of their names, so a fragment you half remember (<code>valuati</code>) finds the document it is in, wherever that is. Under each file, the line it matched shows with the words marked.</li>
+              <li>A chip, <strong>Searching inside files</strong>, says the switch is on, and the same key or the chip&#39;s × turns it off. File types (<code>.docx</code>), a minus (<code>-draft</code>), folders, tags and recency work as usual.</li>
+              <li>Quotes work as they do in a web search: <code>&quot;causal mapping&quot;</code> finds the two words together and in that order, while <code>causal mapping</code> finds files with both words anywhere in them. <code>-&quot;first draft&quot;</code> leaves out files containing the phrase.</li>
+              <li>The text comes from Everything&#39;s content index, which has to be switched on in Everything itself: <strong>Tools</strong>, <strong>Options</strong>, <strong>Indexes</strong>, <strong>Content</strong>, with the folders and file types to read (Markdown files are not on Everything&#39;s own list: add <code>*.md</code>). Point at the chip to see what the index covers. When the folder you are in, or the file type you typed, is outside it, the chip says so, since Whippet can then find nothing there.</li>
               </ul>
               <h3>How the list is ordered</h3>
               <ul>
