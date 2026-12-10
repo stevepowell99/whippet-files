@@ -103,6 +103,7 @@ Whippet does not search the disk itself. It asks [Everything](https://www.voidto
 - Type `/` in the search box for a list of commands: sort orders, filters, tags, match settings, **Settings** and more. Type a few letters to find one (`/size`, `/todo`), choose with `↑` and `↓`, and press `Enter`. A command that has a key of its own shows it at the right.
 - **Options**, the second faint button at the right of the search box, or `Alt`+`O`, shows the same commands as buttons.
 - Every filter or setting that differs from the usual shows as a chip under the search box, such as **Modified in the last day** or **Folders only**. Click a chip's × to undo it. If the list is empty, the chips are the first place to look.
+- Click a chip for the other choices of the same setting: **Sorted by date** offers name or size instead, **Modified in the last day** a week or a month, and a **Tagged** chip lets you add or drop tags. An on/off chip, such as **Hiding ~ paths** or **Whole words only**, lists the switches of its kind (what to show or hide, how to match), and stays open while you set several.
 - `Ctrl`+`R` limits the list to what changed recently: the last hour, then a day, a week, a month, a year, and then any time again, a step a press. `Ctrl`+`Shift`+`R` steps back.
 - **Folders only** and **Files only**, under `/`, do what they say.
 - **Search this folder only** keeps a search to the current folder's own contents, without the folders inside it.

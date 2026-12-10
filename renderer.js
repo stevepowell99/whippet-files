@@ -3627,6 +3627,8 @@
       { id: 'recent-1h', group: 'Modified', label: 'Modified in the last hour', isOn: () => recencyFilterMode() === '1h', run: () => runnerSetRecency('1h') },
       { id: 'recent-1d', group: 'Modified', label: 'Modified in the last day', isOn: () => recencyFilterMode() === '1d', run: () => runnerSetRecency('1d') },
       { id: 'recent-1w', group: 'Modified', label: 'Modified in the last week', isOn: () => recencyFilterMode() === '1w', run: () => runnerSetRecency('1w') },
+      { id: 'recent-1m', group: 'Modified', label: 'Modified in the last month', isOn: () => recencyFilterMode() === '1m', run: () => runnerSetRecency('1m') },
+      { id: 'recent-1y', group: 'Modified', label: 'Modified in the last year', isOn: () => recencyFilterMode() === '1y', run: () => runnerSetRecency('1y') },
       { id: 'new-todo', group: 'Whippet', label: 'New TODO in this folder', run: () => runnerNewTodoHere() },
       { id: 'star-folder', group: 'Whippet', label: 'Star this folder', isOn: () => !!currentScopeFolderPath() && starPlaceOf(currentScopeFolderPath()) > 0, run: () => toggleStarCurrentFolder() },
       { id: 'refresh', group: 'Whippet', label: 'Refresh', run: () => void refreshResultsFromUi() },
@@ -3885,7 +3887,12 @@
     const RUNNER_RECENCY_WORDS = { '1h': 'hour', '1d': 'day', '1w': 'week', '1m': 'month', '1y': 'year' };
 
     /** Every setting that differs from Runner's default shows as a chip under the box, and its x puts the
-        default back, so a filter switched on by a key or a / command never hides rows without saying so. */
+        default back, so a filter switched on by a key or a / command never hides rows without saying so.
+        A chip with `choices` (a test on RUNNER_COMMANDS) opens, on a click, the options panel cut down to the
+        other values of the same setting, or for an on/off setting its family of switches (openRunnerChipMenu);
+        `multi` keeps it open after a pick, for switches that combine. */
+    const runnerShowHideChoices = (cmd) => ['system', 'tilde', 'temp', 'task-copies', 'hidden-until'].includes(cmd.id);
+    const runnerMatchChoices = (cmd) => cmd.group === 'Match';
     const RUNNER_FILTER_CHIPS = [
       /* narrows: false for a chip that cannot be why a list is empty (runnerEmptyNoteText). */
       {
@@ -3896,6 +3903,7 @@
         label: () =>
           ({ date: 'Sorted by date', name: 'Sorted by name', size: 'Largest first', 'size-asc': 'Smallest first' })[runnerSort],
         reset: () => setRunnerSort('smart'),
+        choices: (cmd) => cmd.group === 'Sort',
       },
       {
         id: 'recency',
@@ -3903,6 +3911,7 @@
         on: () => recencyFilterMode() !== 'all',
         label: () => 'Modified in the last ' + (RUNNER_RECENCY_WORDS[recencyFilterMode()] || recencyFilterMode()),
         reset: () => runnerSetRecency('all'),
+        choices: (cmd) => cmd.group === 'Modified',
       },
       {
         id: 'content',
@@ -3910,6 +3919,7 @@
         on: () => isFoldersOnly() || isFilesOnly(),
         label: () => (isFoldersOnly() ? 'Folders only' : 'Files only'),
         reset: () => runnerSetContent('all'),
+        choices: (cmd) => cmd.id === 'folders' || cmd.id === 'files',
       },
       {
         id: 'path',
@@ -3917,6 +3927,8 @@
         on: () => !runnerOptOn('optPath'),
         label: () => 'Names only, path not searched',
         reset: () => runnerToggleMatchPath(),
+        choices: runnerMatchChoices,
+        multi: true,
       },
       {
         id: 'system',
@@ -3925,6 +3937,8 @@
         on: () => !isHideSpecialPaths(),
         label: () => 'Showing system files',
         reset: () => runnerToggleSystemFiles(),
+        choices: runnerShowHideChoices,
+        multi: true,
       },
       {
         id: 'tilde',
@@ -3932,6 +3946,8 @@
         on: () => isHideTildePaths(),
         label: () => 'Hiding ~ paths',
         reset: () => runnerToggleTilde(),
+        choices: runnerShowHideChoices,
+        multi: true,
       },
       {
         id: 'temp',
@@ -3939,12 +3955,14 @@
         on: () => runnerHideTempOn(),
         label: () => 'Hiding temp files',
         reset: () => runnerToggleTemp(),
+        choices: runnerShowHideChoices,
+        multi: true,
       },
-      { id: 'word', icon: 'fa-spell-check', on: () => runnerOptOn('optWholeWord'), label: () => 'Whole words only', reset: () => toggleMatchOption('optWholeWord') },
-      { id: 'case', icon: 'fa-font', on: () => runnerOptOn('optCase'), label: () => 'Match case', reset: () => toggleMatchOption('optCase') },
-      { id: 'word-starts', icon: 'fa-i-cursor', on: () => runnerWordStartsOnly(), label: () => 'Word starts only', reset: () => runnerToggleWordStarts() },
-      { id: 'this-folder', icon: 'fa-folder', on: () => runnerThisFolderOnlyOn(), label: () => 'This folder only', reset: () => runnerToggleThisFolderOnly() },
-      { id: 'accents', icon: 'fa-language', on: () => runnerOptOn('optDiacritics'), label: () => 'Accents must match', reset: () => toggleMatchOption('optDiacritics') },
+      { id: 'word', icon: 'fa-spell-check', on: () => runnerOptOn('optWholeWord'), label: () => 'Whole words only', reset: () => toggleMatchOption('optWholeWord'), choices: runnerMatchChoices, multi: true },
+      { id: 'case', icon: 'fa-font', on: () => runnerOptOn('optCase'), label: () => 'Match case', reset: () => toggleMatchOption('optCase'), choices: runnerMatchChoices, multi: true },
+      { id: 'word-starts', icon: 'fa-i-cursor', on: () => runnerWordStartsOnly(), label: () => 'Word starts only', reset: () => runnerToggleWordStarts(), choices: runnerMatchChoices, multi: true },
+      { id: 'this-folder', icon: 'fa-folder', on: () => runnerThisFolderOnlyOn(), label: () => 'This folder only', reset: () => runnerToggleThisFolderOnly(), choices: runnerMatchChoices, multi: true },
+      { id: 'accents', icon: 'fa-language', on: () => runnerOptOn('optDiacritics'), label: () => 'Accents must match', reset: () => toggleMatchOption('optDiacritics'), choices: runnerMatchChoices, multi: true },
       {
         id: 'tags',
         icon: 'fa-tags',
@@ -3966,6 +3984,9 @@
           saveSettings();
           void runSearchNow();
         },
+        /* The panel's row of tag buttons: a click adds or drops a tag, a right-click makes it a not-tag. */
+        choices: (cmd) => !!cmd.tag,
+        multi: true,
       },
       {
         id: 'starred',
@@ -3973,6 +3994,9 @@
         on: () => runnerStarredOnlyOn(),
         label: () => 'Starred only',
         reset: () => runnerToggleStarredOnly(),
+        /* What the list holds: the stars, folders only, files only. */
+        choices: (cmd) => ['starred', 'folders', 'files'].includes(cmd.id),
+        multi: true,
       },
       /* Set by the / due commands. */
       {
@@ -3981,6 +4005,7 @@
         on: () => deadlineFilterActive(),
         label: () => ({ overdue: 'Overdue', today: 'Due today', thisweek: 'Due this week', nextweek: 'Due next week' })[activeDeadlineRange],
         reset: () => setDeadlineRange(''),
+        choices: (cmd) => cmd.id.startsWith('due-'),
       },
       {
         id: 'hidden-until',
@@ -3989,6 +4014,8 @@
         on: () => showHiddenUntil,
         label: () => 'Showing files hidden until a later date',
         reset: () => setShowHiddenUntil(false),
+        choices: runnerShowHideChoices,
+        multi: true,
       },
       {
         id: 'task-copies',
@@ -3997,6 +4024,8 @@
         on: () => showTaskCopies,
         label: () => 'Showing task copies',
         reset: () => setShowTaskCopies(false),
+        choices: runnerShowHideChoices,
+        multi: true,
       },
     ];
 
@@ -4059,6 +4088,8 @@
       const btn = document.getElementById('btnRunnerOpts');
       if (!wrap) return;
       const chips = runnerActiveFilterChips();
+      /* The chip a cut-down panel hangs from has gone (its last tag dropped): the panel goes with it. */
+      if (runnerOptsChip && !chips.includes(runnerOptsChip)) setRunnerOptsPanelOpen(false);
       btn?.classList.toggle('tagfox-runner-opts-btn--changed', chips.length > 0);
       wrap.textContent = '';
       wrap.classList.toggle('d-none', !chips.length);
@@ -4079,10 +4110,26 @@
         x.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
         x.addEventListener('click', (e) => {
           e.stopPropagation();
+          if (runnerOptsChip) setRunnerOptsPanelOpen(false);
           c.reset();
           focusQueryBox(false);
         });
-        chip.append(ic, lbl, x);
+        chip.append(ic, lbl);
+        if (c.choices) {
+          chip.classList.add('tagfox-runner-filter-chip--menu');
+          chip.classList.toggle('tagfox-runner-filter-chip--open', runnerOptsPanelOpen && runnerOptsChip?.id === c.id);
+          chip.title = 'Click to choose another';
+          const caret = document.createElement('i');
+          caret.className = 'fa-solid fa-caret-down tagfox-runner-filter-chip-caret';
+          caret.setAttribute('aria-hidden', 'true');
+          chip.appendChild(caret);
+          chip.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (runnerOptsPanelOpen && runnerOptsChip?.id === c.id) setRunnerOptsPanelOpen(false);
+            else openRunnerChipMenu(c);
+          });
+        }
+        chip.appendChild(x);
         wrap.appendChild(chip);
       }
       if (chips.length > 1) {
@@ -4096,6 +4143,7 @@
         });
         wrap.appendChild(all);
       }
+      if (runnerOptsChip) placeRunnerChipMenu();
     }
 
     /** Every chip's default at once, with one search. `recency` is the window to leave set ('all' by default). */
@@ -4146,31 +4194,42 @@
       return b;
     }
 
-    /** The options panel's items: every command but the excludes, which there are a right-click on the tag's button. */
+    /** The options panel's items: every command but the excludes, which there are a right-click on the tag's
+        button; opened from a chip, only that chip's choices. */
     function runnerPanelCommands() {
-      return runnerCommands().filter((cmd) => !cmd.notTag);
+      return runnerCommands().filter((cmd) => !cmd.notTag && (!runnerOptsChip || runnerOptsChip.choices(cmd)));
     }
 
     let runnerOptsPanelOpen = false;
     /** The keyboard's place in the options panel (an index into runnerPanelCommands()); -1 when opened by mouse. */
     let runnerOptsActive = -1;
+    /** The RUNNER_FILTER_CHIPS entry the panel was opened from, or null for the whole panel under the options button. */
+    let runnerOptsChip = null;
     function setRunnerOptsPanelOpen(open, active) {
       runnerOptsPanelOpen = !!open;
-      if (!runnerOptsPanelOpen) runnerOptsActive = -1;
-      else if (active != null) runnerOptsActive = active;
+      if (!runnerOptsPanelOpen) {
+        runnerOptsActive = -1;
+        runnerOptsChip = null;
+      } else if (active != null) runnerOptsActive = active;
       const panel = document.getElementById('runnerOptsPanel');
       const btn = document.getElementById('btnRunnerOpts');
       if (!panel || !btn) return;
-      btn.setAttribute('aria-expanded', runnerOptsPanelOpen ? 'true' : 'false');
+      btn.setAttribute('aria-expanded', runnerOptsPanelOpen && !runnerOptsChip ? 'true' : 'false');
+      for (const el of document.querySelectorAll('#runnerFilterChips .tagfox-runner-filter-chip--menu'))
+        el.classList.toggle('tagfox-runner-filter-chip--open', !!runnerOptsChip && el.dataset.filterId === runnerOptsChip.id);
       if (!runnerOptsPanelOpen) {
         panel.setAttribute('hidden', '');
+        panel.style.removeProperty('top');
+        panel.style.removeProperty('left');
+        panel.style.removeProperty('right');
         return;
       }
       panel.textContent = '';
-      let group = '';
+      /* From a chip the chip names the setting, so the panel carries no group headings. */
+      let group = runnerOptsChip ? null : '';
       let tagRow = null;
       runnerPanelCommands().forEach((cmd, i) => {
-        if (cmd.group !== group) {
+        if (group !== null && cmd.group !== group) {
           group = cmd.group;
           tagRow = null;
           const h = document.createElement('div');
@@ -4197,6 +4256,37 @@
       });
       panel.removeAttribute('hidden');
       panel.querySelector('.tagfox-runner-cmd--active')?.scrollIntoView({ block: 'nearest' });
+    }
+
+    /** The options button and Alt+O: the whole panel, or closed; over a chip's cut-down panel, the whole one. */
+    function toggleRunnerOptsPanel(active) {
+      const open = !runnerOptsPanelOpen || !!runnerOptsChip;
+      setRunnerOptsPanelOpen(false);
+      if (open) setRunnerOptsPanelOpen(true, active);
+    }
+
+    /** A click on a filter chip: the options panel, cut down to that setting's values and dropped under the
+        chip, so "Sorted by date" becomes "Sorted by name" in two clicks. The panel's keys and clicks are its
+        own (↑ ↓ Enter Esc, runRunnerCommand); a pick closes it unless the chip is `multi`. */
+    function openRunnerChipMenu(chipDef) {
+      runnerOptsChip = chipDef;
+      setRunnerOptsPanelOpen(true, -1);
+      placeRunnerChipMenu();
+    }
+
+    /** The cut-down panel goes under its chip; again after the chips are redrawn, since a switch turned on
+        from the panel adds a chip that can push its own along or onto the next line. */
+    function placeRunnerChipMenu() {
+      const panel = document.getElementById('runnerOptsPanel');
+      const host = panel?.offsetParent;
+      const chipEl = runnerOptsChip && document.querySelector(`#runnerFilterChips [data-filter-id="${runnerOptsChip.id}"]`);
+      if (!panel || !host || !chipEl) return;
+      const h = host.getBoundingClientRect();
+      const r = chipEl.getBoundingClientRect();
+      const left = Math.max(0, Math.min(r.left - h.left, h.width - panel.offsetWidth));
+      panel.style.top = r.bottom - h.top + 4 + 'px';
+      panel.style.left = left + 'px';
+      panel.style.right = 'auto';
     }
 
     /** The / list: the box keeps its search text, then " /" and the filter; the search text alone comes
@@ -4259,7 +4349,7 @@
     function runRunnerCommand(cmd) {
       closeRunnerCmdList(true);
       if (cmd && typeof cmd.run === 'function') cmd.run();
-      if (runnerOptsPanelOpen) setRunnerOptsPanelOpen(true);
+      if (runnerOptsPanelOpen) setRunnerOptsPanelOpen(!runnerOptsChip || !!runnerOptsChip.multi);
     }
 
     /** #query input while the list is open: filter it, and never search for the "/" text. */
@@ -4486,7 +4576,7 @@
         keys: ['Alt+O'],
         does: 'Options: sort, filters, tags, match options. ↑ ↓ or Tab to choose, Enter switches one (right-click a tag: not tagged), Esc or Alt+O closes',
         when: (c) => c.alt && !c.mod && !c.shift && c.k === 'o',
-        run: () => setRunnerOptsPanelOpen(!runnerOptsPanelOpen, 0),
+        run: () => toggleRunnerOptsPanel(0),
       },
       {
         group: 'Search',
@@ -4901,7 +4991,7 @@
       btn.dataset.runnerBound = '1';
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        setRunnerOptsPanelOpen(!runnerOptsPanelOpen);
+        toggleRunnerOptsPanel();
       });
       document.getElementById('btnRunnerViewer')?.addEventListener('click', () => runnerToggleViewer());
       for (const [id, delta] of [['btnSearchBack', -1], ['btnSearchForward', 1]]) {
@@ -4936,7 +5026,8 @@
       });
       document.addEventListener('pointerdown', (e) => {
         runnerShowCtrlHints(false);
-        if (runnerOptsPanelOpen && !e.target.closest('#runnerOptsPanel, #btnRunnerOpts')) setRunnerOptsPanelOpen(false);
+        /* A chip with choices toggles its own panel on click (renderRunnerFilterChips); its x closes it. */
+        if (runnerOptsPanelOpen && !e.target.closest('#runnerOptsPanel, #btnRunnerOpts, .tagfox-runner-filter-chip--menu')) setRunnerOptsPanelOpen(false);
         if (runnerCmdListIsOpen() && !e.target.closest('#runnerCmdList, #query')) closeRunnerCmdList(true);
       });
       window.addEventListener('keyup', (e) => {

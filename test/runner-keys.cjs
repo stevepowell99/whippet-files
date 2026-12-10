@@ -1,6 +1,8 @@
 // Runner's keys and what they show, driven with real key and mouse events over CDP:
 //   - a setting that differs from Runner's defaults shows as a chip under the box, and its x (or Reset all)
-//     puts the default back; with the defaults there are no chips;
+//     puts the default back; with the defaults there are no chips; a click on the sort chip lists the other
+//     sort orders, and a pick switches to it; a click on an on/off chip lists the switches of its kind and
+//     stays open while they are set;
 //   - checkboxes come back once two or more rows are checked (Shift+Down), and Esc drops them again;
 //   - Enter straight after typing, inside the search's wait, acts on the new search's top row, not on the
 //     row that was selected before;
@@ -127,6 +129,56 @@ async function main() {
     await letter('m', 2);
     await drv.settle('ctrl m twice');
     check((await R()).sort === 'smart', 'Ctrl+M again goes back to the smart order');
+
+    // A click on a chip offers the other values of the same setting, and a pick switches to it.
+    const panelItems = () => drv.ev(`(() => { const p = document.getElementById('runnerOptsPanel'); return p && !p.hidden ? { ids: Array.from(p.querySelectorAll('.tagfox-runner-cmd')).map((b) => b.dataset.cmdId), heads: p.querySelectorAll('.tagfox-runner-cmd-group').length } : null; })()`);
+    await focusBox();
+    await letter('m', 2);
+    await drv.settle('ctrl m for chip menu');
+    await click('#runnerFilterChips [data-filter-id="sort"] > span');
+    let items = await panelItems();
+    check(
+      !!items && items.ids.length === 5 && items.ids.every((id) => id.startsWith('sort-')) && !items.heads,
+      `a click on the sort chip lists only the sort orders (${items ? items.ids.join(', ') : 'panel shut'})`
+    );
+    await click('#runnerOptsPanel [data-cmd-id="sort-name"]');
+    await drv.settle('chip menu pick');
+    s = await R();
+    const sortLabel = await drv.ev(`document.querySelector('#runnerFilterChips [data-filter-id="sort"]')?.textContent || ''`);
+    check(s.sort === 'name' && /by name/.test(sortLabel) && !(await panelItems()), `picking one switches the sort and shuts the list ("${sortLabel}")`);
+    await click('#runnerFilterChips [data-filter-id="sort"] > span');
+    await click('#runnerFilterChips [data-filter-id="sort"] > span');
+    check(!(await panelItems()), 'a second click on the chip shuts its list');
+    await click('#runnerFilterChips [data-filter-id="sort"] > span');
+    await click('#btnRunnerOpts');
+    items = await panelItems();
+    check(!!items && items.heads > 1, `the options button over a chip's list opens the whole panel (${items ? items.heads : 0} groups)`);
+    await click('#btnRunnerOpts');
+    await click('#runnerFilterChips [data-filter-id="sort"] .tagfox-runner-filter-chip-x');
+    await drv.settle('sort chip x');
+    check((await R()).sort === 'smart' && !(await panelItems()), 'the chip x still puts the default back');
+
+    // An on/off chip lists the switches of its kind, and stays open while several are set.
+    await focusBox();
+    await key('.', 'Period', 190, 2); // Ctrl+.: show system files
+    await drv.settle('ctrl dot');
+    await click('#runnerFilterChips [data-filter-id="system"] > span');
+    items = await panelItems();
+    const showHide = ['system', 'tilde', 'temp', 'task-copies', 'hidden-until'];
+    check(
+      !!items && items.ids.length === showHide.length && showHide.every((id) => items.ids.includes(id)),
+      `a click on Showing system files lists the show and hide switches (${items ? items.ids.join(', ') : 'panel shut'})`
+    );
+    await click('#runnerOptsPanel [data-cmd-id="tilde"]');
+    await drv.settle('chip menu tilde');
+    s = await R();
+    items = await panelItems();
+    check(s.chips.includes('tilde') && s.chips.includes('system') && !!items, `switching on Hide ~ paths there adds its chip and leaves the list open (${s.chips.join(', ')})`);
+    await click('#runnerOptsPanel [data-cmd-id="tilde"]');
+    await click('#runnerOptsPanel [data-cmd-id="system"]');
+    await drv.settle('chip menu system off');
+    s = await R();
+    check(!s.chips.length && !(await panelItems()), `switching off the chip's own setting takes the chip and its list away (${s.chips.join(', ')})`);
 
     // Checkboxes once a multi-selection starts.
     const cbShown = () => drv.ev(`(() => { const td = document.querySelector('#tbody tr td.results-td-cb'); return !!td && getComputedStyle(td).display !== 'none' && td.getBoundingClientRect().width > 0; })()`);

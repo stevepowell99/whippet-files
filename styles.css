@@ -2103,6 +2103,19 @@ body.tagfox-runner #navbarDidYouKnow .tagfox-navbar-tip-kbd {
   color: var(--tb-accent);
   font-size: 0.72rem;
 }
+/* A chip with other values to choose from opens them on a click (openRunnerChipMenu). */
+.tagfox-runner-filter-chip--menu {
+  cursor: pointer;
+}
+.tagfox-runner-filter-chip--menu:hover,
+.tagfox-runner-filter-chip--open {
+  background: color-mix(in srgb, var(--tb-accent) 22%, transparent);
+}
+.tagfox-runner-filter-chip > .tagfox-runner-filter-chip-caret {
+  margin-left: -0.2rem;
+  color: var(--bs-secondary-color);
+  font-size: 0.65rem;
+}
 .tagfox-runner-filter-chip-x {
   display: inline-flex;
   align-items: center;
