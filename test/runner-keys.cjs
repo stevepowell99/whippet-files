@@ -212,6 +212,11 @@ async function main() {
     check(sn && sn.match === '보고' && sn.before === '평가 ', `and finds words in other scripts (${JSON.stringify(sn)})`);
     sn = await snip(['evaluat'], true);
     check(sn && sn.none, `with Accents must match on, an unaccented word does not match (${JSON.stringify(sn)})`);
+    const pdfFile = path.join(root, 'snippet' + tag + '.pdf');
+    fs.writeFileSync(pdfFile, '%PDF-1.4\n1 0 obj (Evaluation report) Tj endobj\n', 'latin1');
+    sn = await drv.ev(`window.tagBrowser.contentSnippet(${JSON.stringify({ fullPath: pdfFile, terms: ['evaluation'], matchCase: false, matchAccents: false })})`);
+    check(sn && sn.none, `a PDF's raw bytes are never shown as its matching line (${JSON.stringify(sn)})`);
+    fs.unlinkSync(pdfFile);
     fs.unlinkSync(snipFile); // later checks count rows in this folder
     await focusBox();
     await key('F', 'KeyF', 70, 2 | 8);

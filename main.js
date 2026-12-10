@@ -4852,7 +4852,10 @@ ipcMain.handle('content-snippet', async (_event, { fullPath, terms, matchCase, m
       text = String((await new WordExtractor().extract(fp)).getBody() || '');
     } else {
       if (st.size > 30 * 1024 * 1024) return { ok: false, error: 'Too large to read' };
-      text = await fs.readFile(fp, 'utf8');
+      const buf = await fs.readFile(fp);
+      /* Only text is read as text: a PDF (or any file with a NUL byte near its start) has no line to show. */
+      if (buf.subarray(0, 5).toString('latin1') === '%PDF-' || buf.subarray(0, 65536).includes(0)) return { ok: true, none: true, binary: true };
+      text = buf.toString('utf8');
     }
     let line = null;
     let anyLine = null;
