@@ -1,48 +1,50 @@
 # Search inside files
 
-For Steve: what a search of file contents (not just names) would take in Whippet, measured on SILVER on 10 December 2026. Waiting on his choice of option.
+For Steve: a search of file contents (not just names) everywhere, for a word fragment whose file and folder he cannot remember. The route is Everything's own content index, answered over its HTTP server. Measured on SILVER, 10 December 2026.
 
-## What is there now
+## Everything's content index on SILVER
 
-- Whippet searches names and paths only; no command, switch or Help entry offers file contents.
-- Typing `content:word` in the box goes to Everything almost untouched, but:
-  - Everything's HTTP server returns 0 matches for it (`content:whippet` over the repo's own markdown, which uses the word 16 times in the README).
-  - The HTTP plugin's settings carry `allow_read_access=0` and `allow_query_access=0` (`%APPDATA%\Everything\Plugins-1.5a.ini`); probably what blocks it, not confirmed.
-  - Runner sends several queries per keystroke, so if it did work, every letter typed would start a fresh read of every file in scope.
-- Everything 1.5 alpha: content indexing is off (`content_indexing_enabled=0`); its default type list is doc, docx, pdf, txt, xls, xlsx, without `.md` or `.qmd`.
+- Settings (`%APPDATA%\Everything\Everything-1.5a.ini`):
+  - `content_indexing_enabled=1`
+  - `content_indexing_include_only_folders=` both `My Drive` mirrors (pogol and hello@)
+  - `content_indexing_include_only_files=*.md;*.qmd;*.txt;*.docx`
+  - The settings before the change: `Everything-1.5a.ini.before-content-index-2026-12-10` beside it.
+- In scope: about 55,000 files (6,840 md, 43,680 txt, 4,460 docx, 54 qmd).
+- `content:` answers over HTTP from the index only: a folder outside it returns 0 at once, without reading the disk.
+  - So a 0 does not prove absence: Whippet must say when the current folder or file type lies outside the index.
 
 ## Measurements
 
-Time to read every file in a set and find one word in it (Node, `_tmp/content-read-timing.js`; second run, so mostly from the disk cache):
+| What | Before | With the index |
+|---|---|---|
+| Everything's private memory | 159 MB | 1,021 MB |
+| Database file | 54.8 MB | 54.4 MB (the content index is not in it yet; written at exit?) |
+| Time to build the index | | about 2 minutes, then idle |
 
-| Files in scope | Files | Text | Read and match |
-|---|---|---|---|
-| `pkm-steve`, `.md` | 1,677 | 10.5 MB | 0.14 s (0.31 s first run) |
-| `C:\dev`, `.md .qmd .txt`, without `node_modules` and `.git` | 54,436 | 659 MB | 61 s |
-| Every drive, the same types, without `node_modules`, `.git` and AppData | 135,862 | 1,364 MB | 115 s |
+Searches without a folder, over HTTP (ms, then the number of files matched):
 
-- Listing a scope from Everything takes 0.05 to 0.7 s; reading is the cost.
-- Office and PDF files: 22,659 outside AppData; not timed, since each needs its text extracted first.
+| Query | Time | Files |
+|---|---|---|
+| `content:valuati` (a fragment from inside a word) | 160–190 ms | 9,226 |
+| `ext:docx content:valuati` | 160 ms | 2,051 |
+| `content:xyzzyqq` (no match anywhere) | 460 ms | 0 |
+| `pkm-steve` md, `content:evaluation` | 3–24 ms | 251, the same as reading every file directly |
 
-So: inside one folder of a few thousand text files, fast enough to search as you type; everywhere, not without an index.
+Reading the files directly instead, without an index: 1,677 vault files in 0.14 s, but 54,000 in `C:\dev` in 61 s and every text file on the machine in 115 s.
 
-## Options
+## Next
 
-- **A. A "Search inside files" switch, current folder only** (recommended)
-  - A Match switch with its own chip; the typed words are looked for in the text of files under the current folder.
-  - Under each row, the line that matched; the Viewer opens at the first match.
-  - A ceiling on what it will read (by files or MB, chosen by Steve), with a line saying how many files the folder holds and asking for a smaller one, rather than a silent sample.
-  - Who reads: Everything, if allowing read access over HTTP works (one setting, then a restart of Everything); otherwise Whippet itself. Whippet reads the shown rows anyway, for the matching line, which Everything does not return.
-  - Text formats first (md, qmd, txt, code); Word next, through the code the Viewer already uses for its Word preview; PDF unmeasured.
-  - Cost: a few sessions. Risk: typing speed; reads are debounced and cancelled by the next keystroke.
-- **B. Everywhere, through Everything's content index**
-  - Switch on content indexing for chosen folders and types (add md and qmd); `content:` then answers from the index.
-  - Unmeasured: index size, Everything's memory, build time, and re-indexing churn on the Drive mirrors. One experiment would answer it: index `pkm-steve` and the hello@ Drive, compare Everything's memory before and after.
-  - Builds on A: the same switch, without the folder ceiling.
-- **C. Leave it**
-  - Obsidian already searches the vault, and VS Code the repos. The real gap is Word and PDF documents in Drive folders, which neither covers.
+- Build the switch in Whippet:
+  - A "Search inside files" Match switch, with its chip; the typed words go to Everything as `content:` terms, one query per pause in typing.
+  - Under each row, the line that matched, read by Whippet for the shown rows only (Everything does not return it); the Viewer opens at the first match.
+  - Whippet reads the content settings from Everything's ini and says, rather than shows an empty list, when the search lies outside the index or the index is off.
+- Widen the index, once the switch is in use:
+  - PDFs: 7,586 in the two Drives, 9 GB on disk; memory and build time unmeasured.
+  - `C:\dev` markdown, without `node_modules`, `.git` and `_tmp`.
+- Unmeasured: whether the content index is rebuilt at every start of Everything (about 2 minutes of CPU at logon), and how much Drive syncing re-indexes.
+- Per machine: the same settings on the 7320, asserted by a check in the hub's `machine-parity.ps1` once the switch exists.
 
 ## Rules it must keep
 
-- Matching must work in any language: case and accent folding through the locale-aware comparison, never English word lists; the existing Match case and Accents must match switches apply.
-- Never a capped result that looks complete: a folder over the ceiling says so.
+- Matching works in any language: Everything does the matching; the line shown under a row is found with locale-aware case and accent folding, never English word lists; the Match case and Accents must match switches apply.
+- An empty result outside the index says so; never a silent 0.
