@@ -13154,11 +13154,29 @@
       }
     }
     /* Search inside files: under each file row, the line it matched. Main reads it (content-snippet) for the rows
-       drawn, three at a time; a row redrawn before its answer comes is skipped, and answers are kept by path,
-       modified time, words and match settings, so a redraw paints them at once. */
+       on screen or near it, three at a time, since a PDF can take a second; a row redrawn before its answer comes
+       is skipped, and answers are kept by path, modified time, words and match settings, so a redraw paints them
+       at once. */
     const runnerSnippetCache = new Map();
     let runnerSnippetQueue = [];
     let runnerSnippetBusy = 0;
+    let runnerSnippetObserver = null;
+    function runnerSnippetWatch(el) {
+      if (!runnerSnippetObserver) {
+        runnerSnippetObserver = new IntersectionObserver(
+          (entries) => {
+            for (const e of entries) {
+              if (!e.isIntersecting || !e.target._snippetJob) continue;
+              runnerSnippetObserver.unobserve(e.target);
+              runnerSnippetQueue.push(e.target._snippetJob);
+            }
+            pumpRunnerSnippets();
+          },
+          { root: document.getElementById('resultsScroll'), rootMargin: '400px 0px' }
+        );
+      }
+      runnerSnippetObserver.observe(el);
+    }
     function runnerSnippetKey(fp, mtime, terms) {
       return [searchOpts.optCase ? 1 : 0, searchOpts.optDiacritics ? 1 : 0, terms.join('\u0001'), pathNormKey(fp), mtime || ''].join('\n');
     }
@@ -13170,15 +13188,26 @@
       const m = document.createElement('mark');
       m.textContent = s.match;
       el.append(s.before || '', m, s.after || '');
+      if (s.page) {
+        const pg = document.createElement('span');
+        pg.className = 'tagfox-content-snippet-page';
+        pg.textContent = 'p. ' + s.page;
+        el.prepend(pg);
+      }
     }
-    function runnerContentSnippetEl(fp, mtime, terms) {
+    /** The matched line's place in a row's name cell, filled now from the cache or once the cell is near the
+        screen. The cell is watched, not the line: the line has no box until it is filled. */
+    function addRunnerContentSnippet(cell, fp, mtime, terms) {
       const el = document.createElement('div');
       el.className = 'tagfox-content-snippet d-none';
       const key = runnerSnippetKey(fp, mtime, terms);
       el.dataset.snippetKey = key;
+      cell.appendChild(el);
       if (runnerSnippetCache.has(key)) paintRunnerSnippet(el, runnerSnippetCache.get(key));
-      else runnerSnippetQueue.push({ el, key, fp, terms });
-      return el;
+      else {
+        cell._snippetJob = { el, key, fp, terms };
+        runnerSnippetWatch(cell);
+      }
     }
     function pumpRunnerSnippets() {
       const tb = window.tagBrowser;
@@ -13229,6 +13258,7 @@
       hideHoverPreview(); /* its row is about to go, with no mouseout to say so */
       tbody.innerHTML = '';
       runnerSnippetQueue = [];
+      if (runnerSnippetObserver) runnerSnippetObserver.disconnect();
       const rowsForDisplay = listRowsForUi();
       renderRunnerFilterChips();
       renderRunnerRankNote();
@@ -13286,7 +13316,7 @@
         const tdName = document.createElement('td');
         tdName.className = 'min-w-0';
         tdName.appendChild(renderNameCell(row, parsedName, queryNeedle));
-        if (contentTerms.length && !rowIsFolder(row)) tdName.appendChild(runnerContentSnippetEl(fp, modifiedTimeMs(row), contentTerms));
+        if (contentTerms.length && !rowIsFolder(row)) addRunnerContentSnippet(tdName, fp, modifiedTimeMs(row), contentTerms);
         const nameTipLines = [parsedName.pretty];
         if (parsedName.tags.length) {
           nameTipLines.push(

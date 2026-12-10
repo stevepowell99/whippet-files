@@ -29,6 +29,27 @@ const fs = require('fs');
 const path = require('path');
 const { connect, APP_DIR, sleep } = require('./harness.cjs');
 
+/** A small valid PDF: one array of Latin-1 lines per page, in Helvetica. */
+function tinyPdf(pages) {
+  const n = pages.length;
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${pages.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}] /Count ${n} >>`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'];
+  pages.forEach((lines, i) => {
+    const text = 'BT /F1 12 Tf 72 720 Td 14 TL ' + lines.map((l) => '(' + l.replace(/[\\()]/g, '\\$&') + ') Tj T*').join(' ') + ' ET';
+    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>`);
+    objs.push(`<< /Length ${Buffer.byteLength(text, 'latin1')} >>\nstream\n${text}\nendstream`);
+  });
+  let out = '%PDF-1.4\n';
+  const at = [];
+  objs.forEach((o, i) => {
+    at.push(Buffer.byteLength(out, 'latin1'));
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+  });
+  const xref = Buffer.byteLength(out, 'latin1');
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + at.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+
 async function main() {
   const failures = [];
   const check = (ok, label) => {
@@ -212,11 +233,21 @@ async function main() {
     check(sn && sn.match === '보고' && sn.before === '평가 ', `and finds words in other scripts (${JSON.stringify(sn)})`);
     sn = await snip(['evaluat'], true);
     check(sn && sn.none, `with Accents must match on, an unaccented word does not match (${JSON.stringify(sn)})`);
+    // PDFs are read by PDF.js in a child process; a broken one, or any binary file, shows no line.
     const pdfFile = path.join(root, 'snippet' + tag + '.pdf');
-    fs.writeFileSync(pdfFile, '%PDF-1.4\n1 0 obj (Evaluation report) Tj endobj\n', 'latin1');
-    sn = await drv.ev(`window.tagBrowser.contentSnippet(${JSON.stringify({ fullPath: pdfFile, terms: ['evaluation'], matchCase: false, matchAccents: false })})`);
-    check(sn && sn.none, `a PDF's raw bytes are never shown as its matching line (${JSON.stringify(sn)})`);
-    fs.unlinkSync(pdfFile);
+    const badPdf = path.join(root, 'broken' + tag + '.pdf');
+    const binFile = path.join(root, 'binary' + tag + '.dat');
+    fs.writeFileSync(pdfFile, tinyPdf([['First page'], ['Second page', "Le rapport d'Évaluation finale"]]));
+    fs.writeFileSync(badPdf, '%PDF-1.4\n1 0 obj (Evaluation report) Tj endobj\n', 'latin1');
+    fs.writeFileSync(binFile, Buffer.concat([Buffer.from('evaluation '), Buffer.alloc(8), Buffer.from(' evaluation')]));
+    const snipOf = (fullPath, terms) => drv.ev(`window.tagBrowser.contentSnippet(${JSON.stringify({ fullPath, terms, matchCase: false, matchAccents: false })})`);
+    sn = await snipOf(pdfFile, ['evaluat']);
+    check(sn && sn.match === 'Évaluat' && sn.page === 2 && /rapport d'$/.test(sn.before), `a PDF's matching line is read from its text, with its page (${JSON.stringify(sn)})`);
+    sn = await snipOf(badPdf, ['evaluation']);
+    check(sn && !sn.match, `a broken PDF shows no line, never its raw bytes (${JSON.stringify(sn)})`);
+    sn = await snipOf(binFile, ['evaluation']);
+    check(sn && sn.none, `nor does any other binary file (${JSON.stringify(sn)})`);
+    for (const f of [pdfFile, badPdf, binFile]) fs.unlinkSync(f);
     fs.unlinkSync(snipFile); // later checks count rows in this folder
     await focusBox();
     await key('F', 'KeyF', 70, 2 | 8);

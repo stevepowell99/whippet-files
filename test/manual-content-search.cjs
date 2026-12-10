@@ -37,6 +37,24 @@ async function main() {
       await sleep(250);
     }
     check(snips.length > 0, `rows show the line each matched (${snips.length} shown, first: ${JSON.stringify(snips[0] || '')})`);
+
+    // PDFs only: the lines come from PDF.js, with their page, for the rows on screen and not the hundredth.
+    await drv.T('setQuery', '.pdf ' + fragment);
+    const p0 = Date.now();
+    await drv.T('runSearchNow');
+    await drv.settle('pdf content search');
+    const sp = await drv.T('runnerState');
+    let pdfSnips = [];
+    let pdfMs = 0;
+    for (let i = 0; i < 60; i++) {
+      pdfSnips = await drv.ev(`Array.from(document.querySelectorAll('#tbody .tagfox-content-snippet:not(.d-none)')).map((el) => el.textContent)`);
+      pdfMs = Date.now() - p0;
+      if (pdfSnips.length >= Math.min(5, sp.rows.length)) break;
+      await sleep(250);
+    }
+    check(pdfSnips.length > 0 && pdfSnips.every((t) => /^p\. \d+/.test(t)), `PDF rows show their line with its page: ${pdfSnips.length} within ${pdfMs} ms of the search (first: ${JSON.stringify(pdfSnips[0] || '')})`);
+    const far = await drv.ev(`(() => { const els = document.querySelectorAll('#tbody .tagfox-content-snippet'); const last = els[els.length - 1]; return { drawn: els.length, lastShown: !!last && !last.classList.contains('d-none') }; })()`);
+    check(far.drawn < 20 || !far.lastShown, `rows far below the screen are not read (${far.drawn} drawn, last one read: ${far.lastShown})`);
     const label = await drv.ev(`document.querySelector('#runnerFilterChips [data-filter-id="inside"]')?.textContent || ''`);
     check(label === 'Searching inside files', `searching everywhere, the chip reports no gap ("${label}")`);
   } catch (err) {

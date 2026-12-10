@@ -39,7 +39,13 @@
       "everything-setup.js",
       "did-you-know-tips.js",
       "renderer.js",
+      "content-snippet.js",
+      "pdf-text-worker.js",
       "package.json",
+      "!node_modules/@napi-rs/**",
+      "!node_modules/pdfjs-dist/{build,web,image_decoders,types,wasm,iccs}/**",
+      "!node_modules/pdfjs-dist/legacy/{web,image_decoders}/**",
+      "!node_modules/pdfjs-dist/legacy/build/{*.map,*.min.mjs,*.d.mts,pdf.renderer*,pdf.sandbox*}",
       "google-oauth-client.json",
       "vendor/**/*",
       "icons/**/*"
@@ -72,6 +78,7 @@
     "@kenjiuno/msgreader": "^1.28.0",
     "google-auth-library": "^10.6.2",
     "koffi": "^3.3.4",
+    "pdfjs-dist": "^6.5.438",
     "word-extractor": "^1.0.4"
   }
 }

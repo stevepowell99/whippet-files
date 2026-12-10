@@ -2103,7 +2103,7 @@ body.tagfox-runner #navbarDidYouKnow .tagfox-navbar-tip-kbd {
   color: var(--tb-accent);
   font-size: 0.72rem;
 }
-/* Search inside files: the line a file matched, under its name (runnerContentSnippetEl). */
+/* Search inside files: the line a file matched, under its name (addRunnerContentSnippet). */
 .tagfox-content-snippet {
   overflow: hidden;
   white-space: nowrap;
@@ -2111,6 +2111,11 @@ body.tagfox-runner #navbarDidYouKnow .tagfox-navbar-tip-kbd {
   color: var(--bs-secondary-color);
   font-size: 0.8rem;
   line-height: 1.25;
+}
+.tagfox-content-snippet-page {
+  margin-right: 0.4rem;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
 }
 .tagfox-content-snippet mark {
   padding: 0 0.1rem;

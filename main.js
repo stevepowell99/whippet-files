@@ -37,12 +37,15 @@ const fs = require('fs').promises;
 const fssync = require('fs');
 const os = require('os');
 const path = require('path');
+const { foldTerms, matchLineIn, snippetAround } = require('./content-snippet');
 
 /** Preload scripts, named once: the windows load them, and the dev reloader counts them as main-side code. */
 const PRELOADS = {
   main: path.join(__dirname, 'preload.js'),
   webEditorToolbar: path.join(__dirname, 'web-editor-toolbar-preload.js'),
 };
+/** The PDF reader's child process (pdfSnippet); the dev reloader counts it as main-side code too. */
+const PDF_TEXT_WORKER = path.join(__dirname, 'pdf-text-worker.js');
 
 /* The installer's product name is Whippet, which would move a packaged install's settings folder from
    %APPDATA%\TagFox to %APPDATA%\Whippet; keep the old one, so an install that is updated keeps its settings. */
@@ -4825,22 +4828,72 @@ ipcMain.handle('everything-content-index', async () => {
   return info;
 });
 
-/** Case and accents folded for matching, in any script: accents by Unicode decomposition, case by the locale. */
-function foldForMatch(s, matchCase, matchAccents) {
-  let t = String(s);
-  if (!matchAccents) t = t.normalize('NFD').replace(/\p{M}/gu, '');
-  if (!matchCase) t = t.toLocaleLowerCase();
-  return t;
+/* PDFs are read by pdf-text-worker.js in a Node child process: started on the first PDF, stopped after a
+   minute with nothing to read, and stopped (failing what it holds) when one PDF takes over 20 s; the next PDF
+   starts a fresh one. */
+let pdfWorker = null;
+let pdfWorkerSeq = 0;
+let pdfWorkerIdle = null;
+const pdfWorkerWaiting = new Map();
+function stopPdfWorker(reason) {
+  const w = pdfWorker;
+  pdfWorker = null;
+  clearTimeout(pdfWorkerIdle);
+  for (const done of pdfWorkerWaiting.values()) done({ ok: false, error: reason });
+  pdfWorkerWaiting.clear();
+  if (w) {
+    try {
+      w.kill();
+    } catch (_) {}
+  }
+}
+function pdfSnippet(req) {
+  if (!pdfWorker) {
+    const w = require('child_process').fork(PDF_TEXT_WORKER, [], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
+    w.on('message', (m) => {
+      const done = m && pdfWorkerWaiting.get(m.id);
+      if (done) done(m.res);
+    });
+    w.on('exit', () => {
+      if (pdfWorker === w) stopPdfWorker('The PDF reader stopped');
+    });
+    pdfWorker = w;
+  }
+  clearTimeout(pdfWorkerIdle);
+  const id = ++pdfWorkerSeq;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => stopPdfWorker('Timed out reading the PDF'), 20e3);
+    pdfWorkerWaiting.set(id, (res) => {
+      clearTimeout(timer);
+      pdfWorkerWaiting.delete(id);
+      if (!pdfWorkerWaiting.size && pdfWorker) pdfWorkerIdle = setTimeout(() => stopPdfWorker('idle'), 60e3);
+      resolve(res);
+    });
+    pdfWorker.send({ id, req });
+  });
+}
+
+async function readFileHead(fp, n) {
+  const fh = await fs.open(fp, 'r');
+  try {
+    const b = Buffer.alloc(n);
+    const { bytesRead } = await fh.read(b, 0, n, 0);
+    return b.subarray(0, bytesRead);
+  } finally {
+    await fh.close();
+  }
 }
 
 /**
  * The line of a file that a search inside files matched, for the row: the first line holding every term, else
- * the first holding any. Everything does not return it, so it is read here, for the rows on screen only.
- * Returns { ok, before, match, after } (the match as written in the file), or { ok: true, none: true }.
+ * the first holding any (content-snippet.js). Everything does not return it, so it is read here, for the rows
+ * on screen only: text as UTF-8, Word through word-extractor, PDFs through pdfSnippet.
+ * Returns { ok, before, match, after } (the match as written in the file; a PDF adds `page`), or
+ * { ok: true, none: true }.
  */
 ipcMain.handle('content-snippet', async (_event, { fullPath, terms, matchCase, matchAccents }) => {
   const fp = path.normalize(String(fullPath || ''));
-  const want = (Array.isArray(terms) ? terms : []).map((t) => foldForMatch(t, matchCase, matchAccents)).filter(Boolean);
+  const want = foldTerms(terms, matchCase, matchAccents);
   if (!fp || !want.length) return { ok: false, error: 'Missing path or terms' };
   try {
     const st = await fs.stat(fp);
@@ -4851,59 +4904,19 @@ ipcMain.handle('content-snippet', async (_event, { fullPath, terms, matchCase, m
       const WordExtractor = require('word-extractor');
       text = String((await new WordExtractor().extract(fp)).getBody() || '');
     } else {
+      const head = await readFileHead(fp, 65536);
+      if (head.subarray(0, 5).toString('latin1') === '%PDF-') {
+        if (st.size > 100 * 1024 * 1024) return { ok: false, error: 'Too large to read' };
+        return await pdfSnippet({ fullPath: fp, terms, matchCase, matchAccents });
+      }
+      /* Only text is read as text: a file with a NUL byte near its start has no line to show. */
+      if (head.includes(0)) return { ok: true, none: true, binary: true };
       if (st.size > 30 * 1024 * 1024) return { ok: false, error: 'Too large to read' };
-      const buf = await fs.readFile(fp);
-      /* Only text is read as text: a PDF (or any file with a NUL byte near its start) has no line to show. */
-      if (buf.subarray(0, 5).toString('latin1') === '%PDF-' || buf.subarray(0, 65536).includes(0)) return { ok: true, none: true, binary: true };
-      text = buf.toString('utf8');
+      text = await fs.readFile(fp, 'utf8');
     }
-    let line = null;
-    let anyLine = null;
-    for (const ln of text.split(/\r?\n/)) {
-      const f = foldForMatch(ln, matchCase, matchAccents);
-      const n = want.filter((w) => f.includes(w)).length;
-      if (n === want.length) {
-        line = ln;
-        break;
-      }
-      if (n && anyLine === null) anyLine = ln;
-    }
-    line = line ?? anyLine;
-    if (line === null) return { ok: true, none: true };
-    /* Fold one character at a time, so a position in the folded line maps back to the line as written even
-       where folding changes the length (decomposed Hangul, a dotted capital I). */
-    const chars = Array.from(line);
-    let folded = '';
-    const origAt = [];
-    let at = 0;
-    for (const ch of chars) {
-      const f = foldForMatch(ch, matchCase, matchAccents);
-      for (let i = 0; i < f.length; i++) origAt.push(at);
-      folded += f;
-      at += ch.length;
-    }
-    origAt.push(at);
-    let best = -1;
-    let bestLen = 0;
-    for (const w of want) {
-      const i = folded.indexOf(w);
-      if (i >= 0 && (best < 0 || i < best)) {
-        best = i;
-        bestLen = w.length;
-      }
-    }
-    if (best < 0) return { ok: true, none: true };
-    const s = origAt[best];
-    const e = origAt[Math.min(best + bestLen, origAt.length - 1)];
-    const from = Math.max(0, s - 60);
-    const to = Math.min(line.length, e + 140);
-    const tidy = (x) => x.replace(/\s+/g, ' ');
-    return {
-      ok: true,
-      before: (from > 0 ? '…' : '') + tidy(line.slice(from, s)).replace(/^\s+/, ''),
-      match: line.slice(s, e),
-      after: tidy(line.slice(e, to)).replace(/\s+$/, '') + (to < line.length ? '…' : ''),
-    };
+    const m = matchLineIn(text, want, matchCase, matchAccents);
+    const s = m && snippetAround(m.line, want, matchCase, matchAccents);
+    return s ? { ok: true, ...s } : { ok: true, none: true };
   } catch (e) {
     return { ok: false, error: String((e && e.message) || e) };
   }
@@ -5166,7 +5179,7 @@ const TAGFOX_STARTED_AT = Date.now();
 /** Every main-process source file and preload script with its mtime at startup, so a later edit on disk can be seen. */
 const mainCodeAtStart = (() => {
   const snap = new Map();
-  for (const f of [...Object.keys(require.cache), ...Object.values(PRELOADS)]) {
+  for (const f of [...Object.keys(require.cache), ...Object.values(PRELOADS), PDF_TEXT_WORKER]) {
     if (!f.startsWith(__dirname) || f.includes('node_modules')) continue;
     try {
       snap.set(f, fssync.statSync(f).mtimeMs);

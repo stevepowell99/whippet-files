@@ -1,18 +1,11 @@
 # Search inside files: what is left
 
-For Steve and Claude. Search inside files works (`Ctrl`+`Shift`+`F`, the `/` command, the chip), PDFs included since 10 December 2026; how it works and its measurements: `docs/DEVELOPING.md`, "Search inside files".
-
-## Decision waiting on Steve
-
-- A matched line under PDF rows. Today a PDF row shows its name only, because Whippet cannot read PDF text.
-  - Recommended: Mozilla's PDF.js (`pdfjs-dist`) in main, reading page by page until the first matching line.
-    - Gain: PDF rows look like the rest.
-    - Cost: a new dependency of a few MB in the installer, to keep up to date.
-  - Alternative: Windows' own PDF filter, the one Everything uses, called through `koffi`. No new dependency, but COM by hand is fragile.
+For Steve and Claude. Search inside files works (`Ctrl`+`Shift`+`F`, the `/` command, the chip), PDFs included, with the matched line and its page; how it works and its measurements: `docs/DEVELOPING.md`, "Search inside files".
 
 ## In Whippet
 
-- The Viewer opens a matched file at its first match, with the words marked (today it opens at the top).
+- The Viewer opens a matched file at its first match, with the words marked (today it opens at the top); a PDF could open at the page the row shows.
+- Keep `pdfjs-dist` current: it reads untrusted files, so take its security releases.
 
 ## Widen the index later
 
