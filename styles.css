@@ -2117,7 +2117,9 @@ body.tagfox-runner #navbarDidYouKnow .tagfox-navbar-tip-kbd {
   font-variant-numeric: tabular-nums;
   opacity: 0.8;
 }
-.tagfox-content-snippet mark {
+/* The words searched for inside files, marked under a row and in the Viewer (markViewerContentHits). */
+.tagfox-content-snippet mark,
+mark.tagfox-content-hit {
   padding: 0 0.1rem;
   border-radius: 0.2rem;
   color: var(--bs-body-color);

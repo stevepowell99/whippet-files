@@ -1978,8 +1978,16 @@
     const PDF_VIEW_PARAMS_THEATER = '#zoom=150&toolbar=0';
     const PDF_VIEW_PARAMS_PANE = '#toolbar=0&view=FitH';
 
+    /** The view settings. A PDF found by searching inside files opens at its row's page, with the matched words
+        highlighted by Chromium's viewer as a text fragment (`:~:text=`), which scrolls to them. The viewer
+        matches part of a word and ignores case and accents, as the search does, and highlights the first place
+        the words occur; where it cannot find them, it still opens at the page (measured 10 December 2026). */
     function pdfViewParams() {
-      return isPropsTheaterOn() ? PDF_VIEW_PARAMS_THEATER : PDF_VIEW_PARAMS_PANE;
+      const base = isPropsTheaterOn() ? PDF_VIEW_PARAMS_THEATER : PDF_VIEW_PARAMS_PANE;
+      const hit = runnerContentHitFor(propsTargetPath());
+      if (!hit) return base;
+      const text = hit.span ? ':~:text=' + encodeURIComponent(hit.span).replace(/-/g, '%2D') : '';
+      return '#page=' + hit.page + '&' + base.slice(1) + text;
     }
 
     /** Point #pdfFrame at a freshly made blob URL, remembering it so a theater toggle can re-apply. */
@@ -8080,8 +8088,13 @@
       const ms = propsPreviewDebounceMsForSelection();
       propsPreviewDebounceTimer = setTimeout(() => {
         propsPreviewDebounceTimer = null;
-        void refreshPropsPanelHeavy().then(syncPropsFootHint);
+        void refreshPropsPanelHeavy().then(afterPropsPanelHeavy);
       }, ms);
+    }
+
+    function afterPropsPanelHeavy() {
+      markViewerContentHits(propsTargetPath());
+      syncPropsFootHint();
     }
 
     /** Metadata row only; clears prior preview blobs and shows “Loading preview…”. */
@@ -8444,7 +8457,7 @@
         activeReadmePath = null;
         activeMdPath = null;
         mdAutosaveTargetPath = null;
-        const r = await window.tagBrowser.readFileBuffer({ fullPath: targetFp });
+        const [r] = await Promise.all([window.tagBrowser.readFileBuffer({ fullPath: targetFp }), viewerPdfHitReady(targetFp, targetRow)]);
         if (!propsViewStill(targetFp)) return;
         if (r.ok) {
           pdfBlock.classList.remove('d-none');
@@ -8721,7 +8734,7 @@
       cancelPropsPreviewSchedule();
       refreshPropsPanelQuick();
       await refreshPropsPanelHeavy();
-      syncPropsFootHint();
+      afterPropsPanelHeavy();
     }
 
     /** Viewer header copy: reuse the visible text source for readme, md/txt, and plain text previews. */
@@ -13195,6 +13208,72 @@
         el.prepend(pg);
       }
     }
+    /* Where each PDF's line came from, its page and the matched words as written, so the Viewer opens a matched
+       PDF there with the words highlighted (pdfViewParams). */
+    const runnerContentPages = new Map();
+    function runnerContentTermsKey() {
+      return runnerContentSearchOn() ? runnerContentTerms(document.getElementById('query')?.value || '').join('\u0001') : '';
+    }
+    function runnerContentHitFor(fp) {
+      const want = fp ? runnerContentTermsKey() : '';
+      const hit = want && runnerContentPages.get(pathNormKey(fp));
+      return hit && hit.terms === want ? hit : null;
+    }
+
+    /* The Viewer opens a file found by searching inside files at its first match, with the words marked: in the
+       Markdown, text and Word previews. It scrolls once per file and words, so a refresh of the same file
+       leaves the reader where they are. A PDF is highlighted by Chromium's own viewer (pdfViewParams). */
+    let viewerHitScrolledFor = '';
+    /* Marks beyond this many cost DOM work and tell the reader nothing more. */
+    const VIEWER_HIT_MARKS_MAX = 300;
+    function markViewerContentHits(fp) {
+      const CS = window.ContentSnippet;
+      const terms = runnerContentSearchOn() ? runnerContentTerms(document.getElementById('query')?.value || '') : [];
+      const host = ['mdFilePreview', 'officePreview', 'textPreviewPre']
+        .map((id) => document.getElementById(id))
+        .find((el) => el && el.isConnected && !el.closest('.d-none'));
+      if (!CS || !fp || !terms.length || !host) return;
+      const t0 = performance.now();
+      const mc = !!searchOpts.optCase;
+      const ma = !!searchOpts.optDiacritics;
+      const want = CS.foldTerms(terms, mc, ma);
+      const nodes = [];
+      const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) if (!n.parentElement?.closest('mark.tagfox-content-hit')) nodes.push(n);
+      const marks = [];
+      for (const node of nodes) {
+        if (marks.length >= VIEWER_HIT_MARKS_MAX) break;
+        const ranges = CS.matchRanges(node.data, want, mc, ma).slice(0, VIEWER_HIT_MARKS_MAX - marks.length);
+        if (!ranges.length) continue;
+        const frag = document.createDocumentFragment();
+        let at = 0;
+        for (const [s, e] of ranges) {
+          frag.append(node.data.slice(at, s));
+          const m = document.createElement('mark');
+          m.className = 'tagfox-content-hit';
+          m.textContent = node.data.slice(s, e);
+          frag.append(m);
+          marks.push(m);
+          at = e;
+        }
+        frag.append(node.data.slice(at));
+        node.replaceWith(frag);
+      }
+      const ms = Math.round(performance.now() - t0);
+      if (ms > 50) window.tagBrowser?.perfLog?.('viewer marks ' + ms + 'ms, ' + marks.length + ' marked, ' + nodes.length + ' text nodes');
+      const key = pathNormKey(fp) + '\n' + want.join('\u0001');
+      if (!marks.length || viewerHitScrolledFor === key) return;
+      viewerHitScrolledFor = key;
+      /* The first paragraph or item holding every word, as the row's line does; else the first word marked. */
+      const block = (m) => m.closest('p, li, h1, h2, h3, h4, h5, h6, td, th, blockquote, dd, dt');
+      const holdsAll = (m) => {
+        const b = block(m);
+        const f = b ? CS.foldForMatch(b.textContent, mc, ma) : '';
+        return !!b && want.every((w) => f.includes(w));
+      };
+      (marks.find(holdsAll) || marks[0]).scrollIntoView({ block: 'center' });
+    }
+
     /** The matched line's place in a row's name cell, filled now from the cache or once the cell is near the
         screen. The cell is watched, not the line: the line has no box until it is filled. */
     function addRunnerContentSnippet(cell, fp, mtime, terms) {
@@ -13220,11 +13299,8 @@
           continue;
         }
         runnerSnippetBusy++;
-        tb.contentSnippet({ fullPath: job.fp, terms: job.terms, matchCase: !!searchOpts.optCase, matchAccents: !!searchOpts.optDiacritics })
-          .catch(() => null)
-          .then((r) => {
-            if (runnerSnippetCache.size > 2000) runnerSnippetCache.clear();
-            runnerSnippetCache.set(job.key, r && r.ok ? r : { ok: false });
+        fetchRunnerSnippet(job.fp, job.key, job.terms)
+          .then(() => {
             for (const el of document.querySelectorAll('#tbody .tagfox-content-snippet'))
               if (el.dataset.snippetKey === job.key) paintRunnerSnippet(el, runnerSnippetCache.get(job.key));
           })
@@ -13233,6 +13309,39 @@
             pumpRunnerSnippets();
           });
       }
+    }
+
+    /** One file's matched line from main, kept in the cache, and for a PDF where it came from. A file already
+        being read is asked for once. */
+    const runnerSnippetPending = new Map();
+    function fetchRunnerSnippet(fp, key, terms) {
+      if (runnerSnippetPending.has(key)) return runnerSnippetPending.get(key);
+      const p = window.tagBrowser
+        .contentSnippet({ fullPath: fp, terms, matchCase: !!searchOpts.optCase, matchAccents: !!searchOpts.optDiacritics })
+        .catch(() => null)
+        .then((r) => {
+          runnerSnippetPending.delete(key);
+          if (runnerSnippetCache.size > 2000) runnerSnippetCache.clear();
+          runnerSnippetCache.set(key, r && r.ok ? r : { ok: false });
+          if (r && r.page) {
+            if (runnerContentPages.size > 2000) runnerContentPages.clear();
+            runnerContentPages.set(pathNormKey(fp), { page: r.page, span: r.span || '', terms: terms.join('\u0001') });
+          }
+          return runnerSnippetCache.get(key);
+        });
+      runnerSnippetPending.set(key, p);
+      return p;
+    }
+
+    /** A PDF about to open in the Viewer while searching inside files: wait for where its match is, at most
+        1.5 s, since Chromium's PDF viewer reads the page and words only when the PDF loads. Measured: once the
+        reader runs, a PDF's line takes 16-55 ms, and the file read runs alongside. */
+    function viewerPdfHitReady(fp, row) {
+      const terms = runnerContentSearchOn() ? runnerContentTerms(document.getElementById('query')?.value || '') : [];
+      if (!terms.length || !window.tagBrowser?.contentSnippet || runnerContentHitFor(fp)) return Promise.resolve();
+      const key = runnerSnippetKey(fp, modifiedTimeMs(row), terms);
+      if (runnerSnippetCache.has(key)) return Promise.resolve();
+      return Promise.race([fetchRunnerSnippet(fp, key, terms), new Promise((res) => setTimeout(res, 1500))]);
     }
 
     function renderTableImpl() {

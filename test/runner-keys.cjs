@@ -27,7 +27,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { connect, APP_DIR, sleep } = require('./harness.cjs');
+const { connect, APP_DIR, sleep, makeCdp, httpGet } = require('./harness.cjs');
 
 /** A small valid PDF: one array of Latin-1 lines per page, in Helvetica. */
 function tinyPdf(pages) {
@@ -247,7 +247,66 @@ async function main() {
     check(sn && !sn.match, `a broken PDF shows no line, never its raw bytes (${JSON.stringify(sn)})`);
     sn = await snipOf(binFile, ['evaluation']);
     check(sn && sn.none, `nor does any other binary file (${JSON.stringify(sn)})`);
-    for (const f of [pdfFile, badPdf, binFile]) fs.unlinkSync(f);
+    // The Viewer opens a matched file at its first match, words marked, and scrolls only once per file and words;
+    // a PDF opens at the page its line came from.
+    const longMd = path.join(root, 'viewer' + tag + '.md');
+    fs.writeFileSync(longMd, Array.from({ length: 150 }, (_, i) => `Line ${i + 1} of filler text.`).join('\n\n') + "\n\nLe rapport d'Évaluation finale.\n");
+    const viewerHit = () => drv.ev(`(() => {
+      const p = document.getElementById('mdFilePreview');
+      const marks = p ? p.querySelectorAll('mark.tagfox-content-hit') : [];
+      const m = marks[0];
+      if (!m) return { marks: 0 };
+      let sc = m.parentElement;
+      while (sc && sc !== document.body && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight)) sc = sc.parentElement;
+      const r = m.getBoundingClientRect();
+      const c = sc && sc !== document.body ? sc.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+      window.__hitScroller = sc;
+      return { marks: marks.length, text: m.textContent, visible: r.top >= c.top && r.bottom <= c.bottom, top: sc ? sc.scrollTop : -1 };
+    })()`);
+    await drv.T('setQuery', 'evaluat');
+    await drv.T('runSearchNow'); // typing searches a moment later, which would change what the Viewer shows
+    await drv.settle('viewer words');
+    await drv.T('selectViewerFile', longMd);
+    await sleep(300);
+    let vh = await viewerHit();
+    check(vh.marks === 1 && vh.text === 'Évaluat' && vh.visible && vh.top > 0, `the Viewer opens a matched file at its first match, the words marked (${JSON.stringify(vh)})`);
+    await drv.ev(`(window.__hitScroller.scrollTop = 0, 1)`);
+    await drv.T('selectViewerFile', longMd);
+    await sleep(300);
+    vh = await viewerHit();
+    check(vh.marks === 1 && vh.top === 0, `a refresh of the same file marks the words again but leaves the reader where they are (${JSON.stringify(vh)})`);
+    // Where the viewer is, read from Chromium's PDF viewer in its own frame: its address alone proves nothing,
+    // since the viewer reads the page and words only when the PDF loads.
+    const filler = Array.from({ length: 40 }, (_, i) => 'Filler line ' + (i + 1));
+    const viewerPdf = path.join(root, 'viewer' + tag + '.pdf');
+    fs.writeFileSync(viewerPdf, tinyPdf([filler, filler, ["Le rapport d'Évaluation finale"], filler]));
+    const pdfViewerPage = async () => {
+      const list = JSON.parse(await httpGet(`http://127.0.0.1:${drv.port}/json/list`));
+      const t = list.find((x) => /^chrome-extension:\/\/mhjfbmdgcfjbbpaeojofohoefgiehjai\//.test(x.url) && x.webSocketDebuggerUrl);
+      if (!t) return 0;
+      const c = makeCdp(t.webSocketDebuggerUrl);
+      await c.ready;
+      try {
+        const r = await c.send('Runtime.evaluate', { returnByValue: true, expression: `(() => { const vp = document.querySelector('pdf-viewer')?.viewport_; return vp ? vp.getMostVisiblePage() + 1 : 0; })()` });
+        return (r.result && r.result.value) || 0;
+      } finally {
+        c.close();
+      }
+    };
+    await drv.T('selectViewerFile', viewerPdf);
+    let pdfSrc = '';
+    let pdfPage = 0;
+    for (let i = 0; i < 30 && pdfPage !== 3; i++) {
+      await sleep(250);
+      pdfSrc = await drv.ev(`document.getElementById('pdfFrame')?.src || ''`);
+      pdfPage = await pdfViewerPage().catch(() => 0);
+    }
+    check(
+      /#page=3&/.test(pdfSrc) && /:~:text=%C3%89valuat$/.test(pdfSrc) && pdfPage === 3,
+      `a matched PDF opens at the page its line came from, the words highlighted by the viewer (page ${pdfPage}, ${pdfSrc.replace(/^blob:[^#]*/, 'blob:…')})`
+    );
+    await drv.T('setQuery', '');
+    for (const f of [pdfFile, badPdf, binFile, longMd, viewerPdf]) fs.unlinkSync(f);
     fs.unlinkSync(snipFile); // later checks count rows in this folder
     await focusBox();
     await key('F', 'KeyF', 70, 2 | 8);
