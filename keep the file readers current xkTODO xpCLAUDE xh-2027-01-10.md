@@ -6,7 +6,7 @@ Monthly, for Claude. Whippet's readers open any file a search finds, so a securi
 
 | Package | Reads | Where |
 |---|---|---|
-| `pdfjs-dist` | PDFs, for search inside files | `pdf-text-worker.js`, a Node child process |
+| `pdfjs-dist` | PDFs, for search inside files | `content-snippet-worker.js`, a Node child process |
 | `word-extractor` | `.doc` and `.docx` text | main |
 | `@kenjiuno/msgreader` | Outlook `.msg` | main |
 | `mammoth`, `xlsx`, `jszip` | Word, Excel and ODF previews | copied into `vendor/`, so an update means copying the new build there |
@@ -24,5 +24,5 @@ Monthly, for Claude. Whippet's readers open any file a search finds, so a securi
 - After updating `pdfjs-dist`:
   - `node test/runner-keys.cjs` (its PDF checks) and `node test/manual-content-search.cjs`
   - A packaged check, since `build.files` names PDF.js's paths: `electron-builder --win --dir` into a scratch folder outside the Drive, then the asar still holds `legacy/build/pdf.mjs`, `pdf.worker.mjs`, `cmaps/` and `standard_fonts/`; `docs/DEVELOPING.md`, "Search inside files", has the method. Never `npm run dist`, which copies the installer to the Drive.
-  - Keep `isEvalSupported: false` in `pdf-text-worker.js`.
+  - Keep `isEvalSupported: false` in `content-snippet-worker.js`.
 - Commit and push; say what changed in the commit message.

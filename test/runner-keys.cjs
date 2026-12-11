@@ -4,7 +4,8 @@
 //     sort orders, and a pick switches to it; a click on an on/off chip lists the switches of its kind and
 //     stays open while they are set;
 //   - Ctrl+Shift+F searches inside files: the words go to Everything as content terms, the chip says when the
-//     folder is outside the content index, and the matching line folds case and accents in any script;
+//     folder is outside the content index, and the matching line folds case and accents in any script; with the
+//     switch off, a word that few names match is looked for inside files too, and one that many match is not;
 //   - checkboxes come back once two or more rows are checked (Shift+Down), and Esc drops them again;
 //   - Enter straight after typing, inside the search's wait, acts on the new search's top row, not on the
 //     row that was selected before;
@@ -275,6 +276,19 @@ async function main() {
     await sleep(300);
     vh = await viewerHit();
     check(vh.marks === 1 && vh.top === 0, `a refresh of the same file marks the words again but leaves the reader where they are (${JSON.stringify(vh)})`);
+    // A text file over 2 MB shows only its beginning, read-only: drawn whole, a 14 MB one froze the window for 28 s.
+    const bigTxt = path.join(root, 'big' + tag + '.txt');
+    fs.writeFileSync(bigTxt, Array.from({ length: 60000 }, (_, i) => `Line ${i + 1} of a large text export, evaluation notes.`).join('\n'));
+    await drv.T('selectViewerFile', bigTxt);
+    let big = null;
+    for (let i = 0; i < 20; i++) {
+      await sleep(200);
+      big = await drv.ev(`(() => { const p = document.getElementById('mdFilePreview'); return p && !p.closest('.d-none') ? { len: p.textContent.length, note: p.querySelector('p')?.textContent || '' } : null; })()`);
+      if (big && big.len) break;
+    }
+    const bigSize = fs.statSync(bigTxt).size;
+    check(!!big && big.len < bigSize / 2 && /read-only/.test(big.note), `a ${Math.round(bigSize / 1048576)} MB text file shows only its beginning, read-only (${JSON.stringify(big && { len: big.len, note: big.note })})`);
+    fs.unlinkSync(bigTxt);
     // Where the viewer is, read from Chromium's PDF viewer in its own frame: its address alone proves nothing,
     // since the viewer reads the page and words only when the PDF loads.
     const filler = Array.from({ length: 40 }, (_, i) => 'Filler line ' + (i + 1));
@@ -314,6 +328,24 @@ async function main() {
     await drv.settle('ctrl shift f off');
     s = await R();
     check(!s.chips.includes('inside') && !/content:/.test(s.sent), `Ctrl+Shift+F again goes back to names (${s.sent})`);
+    // By itself: with the switch off, a word that five or fewer names match is looked for in the text too (this
+    // folder is outside the content index, so it finds nothing and the empty list says it looked); a word that
+    // more names match is not.
+    await drv.T('setQuery', 'nomatch' + tag);
+    await drv.T('runSearchNow');
+    await drv.settle('inside by itself');
+    s = await R();
+    check(!s.chips.includes('inside') && !/content:/.test(s.sent) && s.sentInside.includes('content:"nomatch' + tag + '"'), `a word no name matches is looked for inside files too (${s.sentInside})`);
+    let emptyNote = '';
+    for (let i = 0; i < 10 && !emptyNote; i++) {
+      await sleep(150);
+      emptyNote = await drv.ev(`(() => { const el = document.getElementById('runnerEmptyNote'); return el && !el.classList.contains('d-none') ? el.textContent : ''; })()`);
+    }
+    check(/by name or inside files/.test(emptyNote) && /Inside files: this folder is not in the index/.test(emptyNote), `and the empty list says it looked there, and why it could find nothing ("${emptyNote}")`);
+    await go(many, 'n');
+    s = await R();
+    check(s.rows.length > 5 && !s.sentInside, `with ${s.rows.length} names matching, the text is not searched ("${s.sentInside}")`);
+    await go(root);
     await drv.T('setQuery', '');
     await drv.T('runSearchNow');
     await drv.settle('clear after inside');

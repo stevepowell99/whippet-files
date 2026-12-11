@@ -86,11 +86,11 @@ async function main() {
     n = await note();
     check(s.scope === '' && s.query === token && s.rows.some((r) => r.toLowerCase().includes(token)) && !n.shown, `Enter searches everywhere for the same text and finds the file outside the folder (folder "${s.scope}", box "${s.query}", ${s.rows.length} rows, line shown ${n.shown})`);
 
-    // No folder and no chips: it only says nothing matches.
+    // No folder and no chips: it only says nothing matches, by name or (since no name matched) inside files.
     await search('qqzzy' + process.pid + 'nothing');
     s = await R();
     n = await note();
-    check(s.scope === '' && s.chips.length === 0 && n.shown && n.text === `Nothing matches ‘qqzzy${process.pid}nothing’`, `with no folder and no chips it says nothing matches ("${n.text}")`);
+    check(s.scope === '' && s.chips.length === 0 && n.shown && n.text === `Nothing matches ‘qqzzy${process.pid}nothing’, by name or inside files`, `with no folder and no chips it says nothing matches ("${n.text}")`);
   } catch (e) {
     failures.push('threw: ' + (e && e.stack ? e.stack : e));
     console.error(e);

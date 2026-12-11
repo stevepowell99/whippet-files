@@ -37,15 +37,14 @@ const fs = require('fs').promises;
 const fssync = require('fs');
 const os = require('os');
 const path = require('path');
-const { foldTerms, matchLineIn, snippetAround } = require('./content-snippet');
 
 /** Preload scripts, named once: the windows load them, and the dev reloader counts them as main-side code. */
 const PRELOADS = {
   main: path.join(__dirname, 'preload.js'),
   webEditorToolbar: path.join(__dirname, 'web-editor-toolbar-preload.js'),
 };
-/** The PDF reader's child process (pdfSnippet); the dev reloader counts it as main-side code too. */
-const PDF_TEXT_WORKER = path.join(__dirname, 'pdf-text-worker.js');
+/** Search inside files' file reader, a child process (workerContentSnippet); the dev reloader counts it as main-side code too. */
+const CONTENT_SNIPPET_WORKER = path.join(__dirname, 'content-snippet-worker.js');
 
 /* The installer's product name is Whippet, which would move a packaged install's settings folder from
    %APPDATA%\TagFox to %APPDATA%\Whippet; keep the old one, so an install that is updated keeps its settings. */
@@ -735,6 +734,37 @@ function runPowershellScriptFile(ps1Body, args = [], failMsgPrefix = 'PowerShell
   }
 }
 
+/**
+ * runPowershellScriptFile without holding up the main process, for whatever a key or click waits on. PowerShell
+ * takes about half a second to start on a quiet machine, and 10.6 s was measured under load (11 December 2026,
+ * Ctrl+V reading the clipboard's files): run synchronously, that froze every window for the whole of it.
+ */
+let powershellAsyncSeq = 0;
+function runPowershellScriptFileAsync(ps1Body, args = [], failMsgPrefix = 'PowerShell script failed') {
+  const tmpPs1 = path.join(os.tmpdir(), `tagbrowser-ps-${process.pid}-${Date.now()}-${++powershellAsyncSeq}.ps1`);
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (res) => {
+      if (settled) return;
+      settled = true;
+      fs.unlink(tmpPs1).catch(() => {});
+      resolve(res);
+    };
+    const failed = (e) => done({ ok: false, status: null, stdout: '', stderr: '', error: String((e && e.message) || e) });
+    fs.writeFile(tmpPs1, ps1Body, 'utf8').then(() => {
+      const child = spawn(windowsPowerShellExe(), [...PS_FILE_FLAGS, tmpPs1, ...args], { windowsHide: true });
+      let out = '';
+      let err = '';
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (d) => (out += d));
+      child.stderr.on('data', (d) => (err += d));
+      child.on('error', failed);
+      child.on('close', (code) => done(shapePowershellResult(code, out, err, failMsgPrefix)));
+    }, failed);
+  });
+}
+
 /** Run a one-arg PowerShell script for its success/failure only: null on success, else an error string. */
 function runPowershellScriptFileWithArg(ps1Body, argForScript, failMsgPrefix) {
   return runPowershellScriptFile(ps1Body, [argForScript], failMsgPrefix).error;
@@ -1103,20 +1133,18 @@ try {
   exit 1
 }`;
 
-/** Paths from Explorer clipboard (Windows only); empty if none. */
-function readClipboardFilePathsWin() {
-  const tmpJson = path.join(os.tmpdir(), `tagbrowser-clip-read-${process.pid}-${Date.now()}.json`);
+/** Paths from Explorer clipboard (Windows only); empty if none. Asynchronous: Ctrl+V waits on it. */
+async function readClipboardFilePathsWin() {
+  const tmpJson = path.join(os.tmpdir(), `tagbrowser-clip-read-${process.pid}-${Date.now()}-${++powershellAsyncSeq}.json`);
   try {
-    const syncErr = runPowershellScriptFileWithArg(PS1_GET_CLIP_FILES, tmpJson, 'read clipboard paths failed');
-    if (syncErr) throw new Error(syncErr);
-    const raw = fssync.readFileSync(tmpJson, 'utf8').replace(/^\uFEFF/, '').trim();
+    const r = await runPowershellScriptFileAsync(PS1_GET_CLIP_FILES, [tmpJson], 'read clipboard paths failed');
+    if (r.error) throw new Error(r.error);
+    const raw = (await fs.readFile(tmpJson, 'utf8')).replace(/^\uFEFF/, '').trim();
     let arr = JSON.parse(raw);
     if (!Array.isArray(arr)) arr = arr != null && arr !== '' ? [arr] : [];
     return arr.map((x) => path.normalize(String(x || '').trim())).filter(Boolean);
   } finally {
-    try {
-      fssync.unlinkSync(tmpJson);
-    } catch (_) {}
+    await fs.unlink(tmpJson).catch(() => {});
   }
 }
 
@@ -4828,98 +4856,62 @@ ipcMain.handle('everything-content-index', async () => {
   return info;
 });
 
-/* PDFs are read by pdf-text-worker.js in a Node child process: started on the first PDF, stopped after a
-   minute with nothing to read, and stopped (failing what it holds) when one PDF takes over 20 s; the next PDF
+/* Search inside files reads each row's matched line in content-snippet-worker.js, a Node child process, so
+   reading and matching a file never hold up the main process. The worker starts on the first row, stops after a
+   minute with nothing to read, and stops (failing what it holds) when one file takes over 20 s; the next row
    starts a fresh one. */
-let pdfWorker = null;
-let pdfWorkerSeq = 0;
-let pdfWorkerIdle = null;
-const pdfWorkerWaiting = new Map();
-function stopPdfWorker(reason) {
-  const w = pdfWorker;
-  pdfWorker = null;
-  clearTimeout(pdfWorkerIdle);
-  for (const done of pdfWorkerWaiting.values()) done({ ok: false, error: reason });
-  pdfWorkerWaiting.clear();
+let snippetWorker = null;
+let snippetWorkerSeq = 0;
+let snippetWorkerIdle = null;
+const snippetWorkerWaiting = new Map();
+function stopSnippetWorker(reason) {
+  const w = snippetWorker;
+  snippetWorker = null;
+  clearTimeout(snippetWorkerIdle);
+  for (const done of snippetWorkerWaiting.values()) done({ ok: false, error: reason });
+  snippetWorkerWaiting.clear();
   if (w) {
     try {
       w.kill();
     } catch (_) {}
   }
 }
-function pdfSnippet(req) {
-  if (!pdfWorker) {
-    const w = require('child_process').fork(PDF_TEXT_WORKER, [], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
+function workerContentSnippet(req) {
+  if (!snippetWorker) {
+    const w = require('child_process').fork(CONTENT_SNIPPET_WORKER, [], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
     w.on('message', (m) => {
-      const done = m && pdfWorkerWaiting.get(m.id);
+      const done = m && snippetWorkerWaiting.get(m.id);
       if (done) done(m.res);
     });
     w.on('exit', () => {
-      if (pdfWorker === w) stopPdfWorker('The PDF reader stopped');
+      if (snippetWorker === w) stopSnippetWorker('The file reader stopped');
     });
-    pdfWorker = w;
+    snippetWorker = w;
   }
-  clearTimeout(pdfWorkerIdle);
-  const id = ++pdfWorkerSeq;
+  clearTimeout(snippetWorkerIdle);
+  const id = ++snippetWorkerSeq;
   return new Promise((resolve) => {
-    const timer = setTimeout(() => stopPdfWorker('Timed out reading the PDF'), 20e3);
-    pdfWorkerWaiting.set(id, (res) => {
+    const timer = setTimeout(() => stopSnippetWorker('Timed out reading the file'), 20e3);
+    snippetWorkerWaiting.set(id, (res) => {
       clearTimeout(timer);
-      pdfWorkerWaiting.delete(id);
-      if (!pdfWorkerWaiting.size && pdfWorker) pdfWorkerIdle = setTimeout(() => stopPdfWorker('idle'), 60e3);
+      snippetWorkerWaiting.delete(id);
+      if (!snippetWorkerWaiting.size && snippetWorker) snippetWorkerIdle = setTimeout(() => stopSnippetWorker('idle'), 60e3);
       resolve(res);
     });
-    pdfWorker.send({ id, req });
+    snippetWorker.send({ id, req });
   });
-}
-
-async function readFileHead(fp, n) {
-  const fh = await fs.open(fp, 'r');
-  try {
-    const b = Buffer.alloc(n);
-    const { bytesRead } = await fh.read(b, 0, n, 0);
-    return b.subarray(0, bytesRead);
-  } finally {
-    await fh.close();
-  }
 }
 
 /**
  * The line of a file that a search inside files matched, for the row: the first line holding every term, else
- * the first holding any (content-snippet.js). Everything does not return it, so it is read here, for the rows
- * on screen only: text as UTF-8, Word through word-extractor, PDFs through pdfSnippet.
- * Returns { ok, before, match, after } (the match as written in the file; a PDF adds `page`), or
- * { ok: true, none: true }.
+ * the first holding any (content-snippet.js). Everything does not return it, so it is read for the rows on
+ * screen only, by content-snippet-worker.js. Returns { ok, before, match, after } (the match as written in the
+ * file; a PDF adds `page`), or { ok: true, none: true }.
  */
 ipcMain.handle('content-snippet', async (_event, { fullPath, terms, matchCase, matchAccents }) => {
   const fp = path.normalize(String(fullPath || ''));
-  const want = foldTerms(terms, matchCase, matchAccents);
-  if (!fp || !want.length) return { ok: false, error: 'Missing path or terms' };
-  try {
-    const st = await fs.stat(fp);
-    if (!st.isFile()) return { ok: false, error: 'Not a file' };
-    let text;
-    if (/\.(docx|doc)$/i.test(fp)) {
-      if (st.size > 50 * 1024 * 1024) return { ok: false, error: 'Too large to read' };
-      const WordExtractor = require('word-extractor');
-      text = String((await new WordExtractor().extract(fp)).getBody() || '');
-    } else {
-      const head = await readFileHead(fp, 65536);
-      if (head.subarray(0, 5).toString('latin1') === '%PDF-') {
-        if (st.size > 100 * 1024 * 1024) return { ok: false, error: 'Too large to read' };
-        return await pdfSnippet({ fullPath: fp, terms, matchCase, matchAccents });
-      }
-      /* Only text is read as text: a file with a NUL byte near its start has no line to show. */
-      if (head.includes(0)) return { ok: true, none: true, binary: true };
-      if (st.size > 30 * 1024 * 1024) return { ok: false, error: 'Too large to read' };
-      text = await fs.readFile(fp, 'utf8');
-    }
-    const m = matchLineIn(text, want, matchCase, matchAccents);
-    const s = m && snippetAround(m.line, want, matchCase, matchAccents);
-    return s ? { ok: true, ...s } : { ok: true, none: true };
-  } catch (e) {
-    return { ok: false, error: String((e && e.message) || e) };
-  }
+  if (!fp || !Array.isArray(terms) || !terms.length) return { ok: false, error: 'Missing path or terms' };
+  return workerContentSnippet({ fullPath: fp, terms, matchCase: !!matchCase, matchAccents: !!matchAccents });
 });
 
 ipcMain.handle('open-google-workspace-window', async (event, { url, label }) => {
@@ -5179,7 +5171,7 @@ const TAGFOX_STARTED_AT = Date.now();
 /** Every main-process source file and preload script with its mtime at startup, so a later edit on disk can be seen. */
 const mainCodeAtStart = (() => {
   const snap = new Map();
-  for (const f of [...Object.keys(require.cache), ...Object.values(PRELOADS), PDF_TEXT_WORKER]) {
+  for (const f of [...Object.keys(require.cache), ...Object.values(PRELOADS), CONTENT_SNIPPET_WORKER]) {
     if (!f.startsWith(__dirname) || f.includes('node_modules')) continue;
     try {
       snap.set(f, fssync.statSync(f).mtimeMs);
@@ -6305,7 +6297,7 @@ ipcMain.handle('cut-explorer-paste', async (_event, paths) => {
 ipcMain.handle('clipboard-kind', async () => {
   let files = 0;
   try {
-    if (process.platform === 'win32') files = readClipboardFilePathsWin().length;
+    if (process.platform === 'win32') files = (await readClipboardFilePathsWin()).length;
   } catch (_) {}
   return { files, image: !clipboard.readImage().isEmpty(), text: clipboard.readText() };
 });
@@ -6314,7 +6306,7 @@ ipcMain.handle('paste-clipboard-into-folder', async (event, { destFolder, rootPr
   if (process.platform !== 'win32') return { ok: false, error: 'Clipboard file paste is only supported on Windows.' };
   let sources;
   try {
-    sources = readClipboardFilePathsWin();
+    sources = await readClipboardFilePathsWin();
   } catch (e) {
     return { ok: false, error: String(e.message || e) };
   }
@@ -7056,10 +7048,24 @@ function compareShelfEntryNames(a, b) {
 }
 
 // Read/write readme and markdown: no root check — results can sit outside “Limit to folder” (e.g. parent: scope); renames stay guarded.
-ipcMain.handle('read-text-file', async (_event, { fullPath }) => {
+/* With maxBytes, a larger file is read only that far: { ok, text, truncated: true, size }. */
+ipcMain.handle('read-text-file', async (_event, { fullPath, maxBytes }) => {
   const fp = path.normalize(String(fullPath || ''));
   if (!fp) return { ok: false, error: 'Missing path' };
   try {
+    if (Number.isFinite(maxBytes) && maxBytes > 0) {
+      const fh = await fs.open(fp, 'r');
+      try {
+        const { size } = await fh.stat();
+        if (size > maxBytes) {
+          const b = Buffer.alloc(maxBytes);
+          const { bytesRead } = await fh.read(b, 0, maxBytes, 0);
+          return { ok: true, text: b.subarray(0, bytesRead).toString('utf8'), truncated: true, size };
+        }
+      } finally {
+        await fh.close();
+      }
+    }
     const text = await fs.readFile(fp, 'utf8');
     return { ok: true, text };
   } catch (e) {

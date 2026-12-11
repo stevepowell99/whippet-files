@@ -74,6 +74,8 @@
       runnerContentSearch: 'tagBrowserRunnerContentSearch',
       /* Set once Runner's old hide-~ default has been carried over to showing ~ paths ranked down. */
       runnerTildeShownMoved: 'tagBrowserRunnerTildeShownMoved',
+      /* Set once a saved Search inside files has been switched off, when the automatic one came in. */
+      runnerContentAutoMoved: 'tagBrowserRunnerContentAutoMoved',
     };
 
     /** One-time copy when upgrading from the old app name (everythang* keys). */
@@ -351,7 +353,7 @@
     let searchRequestSeq = 0;
     let activeSearchRequest = 0;
     /* Counted so a test can prove that an overtaken search sent nothing, rather than infer it from timings. */
-    const runnerSearchCounters = { run: 0, stepAside: 0, extraSent: 0 };
+    const runnerSearchCounters = { run: 0, stepAside: 0, extraSent: 0, contentAutoSent: 0 };
     /** True while a runSearchNow flow holds the mutex; the test harness waits for it to clear. */
     let searchFlowRunning = false;
     let resultsScrollMoreTimer = null;
@@ -2767,6 +2769,12 @@
         runnerSetOpt('optHideTilde', false);
         lsSetJson(LS.runnerState, serializeSearchState());
       }
+      /* Search inside files is off by default and switches itself on for a search whose names match few files
+         (RUNNER_CONTENT_AUTO, 11 December 2026), so a switch saved on goes off once. */
+      if (localStorage.getItem(LS.runnerContentAutoMoved) !== '1') {
+        localStorage.setItem(LS.runnerContentAutoMoved, '1');
+        localStorage.removeItem(LS.runnerContentSearch);
+      }
       selectAfterSearchKey = null;
       document.body.classList.add('tagfox-runner');
       placeStatusLine();
@@ -2849,13 +2857,13 @@
 
     /** Google-style exclusion: a leading -word becomes Everything's !word. Typed file types become one
         `ext:` filter (any of them) and one `!ext:` (none of them). `^word` matches at word starts only.
-        With Search inside files on, the words are looked for in the text instead (runnerContentTerm). */
-    function runnerQueryForEverything(q) {
+        With Search inside files on, or `inside` asked for (the automatic search inside files), the words are looked
+        for in the text instead (runnerContentTerm). */
+    function runnerQueryForEverything(q, inside = runnerContentSearchOn()) {
       const out = [];
       const types = [];
       const notTypes = [];
       const starts = runnerWordStartsOnly();
-      const inside = runnerContentSearchOn();
       for (const t of inside ? runnerQueryTokens(q) : String(q || '').split(/\s+/).filter(Boolean)) {
         const ty = runnerTypeToken(t);
         if (ty) (ty.not ? notTypes : types).push(ty.ext);
@@ -2993,6 +3001,8 @@
       const scope = currentFolderPath.trim();
       const rankedDown = RUNNER_RANKED_DOWN.filter((f) => !f.re.test(scope + '\\') && !words.some((w) => w.includes(f.name)));
       const tildePenalty = pathUnderTildeSegment(scope) || String(qText || '').includes('~') ? 0 : W.tilde;
+      /* Files the automatic search inside files added come after every name match. */
+      const foundByText = runnerContentAutoActive() ? runnerContentAuto.keys : null;
       const scored = rows.map((r) => {
         const fp = fullPathForRow(r);
         const k = pathNormKey(fp);
@@ -3010,7 +3020,7 @@
         if (win) s += W.windowsRecent * (win.at ? Math.exp(-Math.max(0, now - win.at) / (W.windowsRecentDays * day)) : 1);
         if (rankedDown.some((f) => f.re.test(fp))) s -= W.rankedDown;
         if (tildePenalty && m.quality < RUNNER_RANK.matchKind.exact && pathUnderTildeSegment(fp)) s -= tildePenalty;
-        return { r, tier: m.inName, s };
+        return { r, tier: foundByText && foundByText.has(k) ? -1 : m.inName, s };
       });
       scored.sort((a, b) => b.tier - a.tier || b.s - a.s || compareRowsBySort(a.r, b.r, 'date_modified', false));
       for (let i = 0; i < rows.length; i++) rows[i] = scored[i].r;
@@ -3183,6 +3193,16 @@
     function renderRunnerRankNote() {
       const el = document.getElementById('runnerRankNote');
       if (!el) return;
+      /* The automatic search inside files says what it added. */
+      const byText = runnerContentAutoActive() ? listRowsForUi().filter((r) => runnerContentAuto.keys.has(pathNormKey(fullPathForRow(r)))).length : 0;
+      if (byText) {
+        el.classList.remove('d-none');
+        el.textContent = '+' + byText + ' found inside files';
+        el.title =
+          'Few names matched, so Whippet looked inside files too. ' + byText + ' file(s) matched in their text, each shown ' +
+          'with the line it matched. Ctrl+Shift+F searches inside files only.';
+        return;
+      }
       const partial = runnerSort === 'smart' && resultsPagingCtx && resultsPagingCtx.hasMore;
       el.classList.toggle('d-none', !partial);
       if (!partial) return;
@@ -3535,6 +3555,54 @@
        and the empty-list line, and asked again when the switch goes on and when the window takes the focus. */
     function runnerContentSearchOn() {
       return localStorage.getItem(LS.runnerContentSearch) === '1';
+    }
+
+    /* Searching inside files also happens by itself (Steve, 11 December 2026): with the switch off, a search whose
+       names match maxNameHits or fewer asks Everything's content index too, once typing has paused for pauseMs,
+       and the files found only by their text follow the name matches, each with its matched line. With more
+       names than that, the names are the answer. A content query costs Everything about a second (1.0-1.5 s
+       measured), which is why it waits for the pause. */
+    const RUNNER_CONTENT_AUTO = { maxNameHits: 5, pauseMs: 400 };
+    /** The list (selectAfterSearchKeyFor) the automatic search inside files last ran for, the files only it
+        found, and what it sent. */
+    let runnerContentAuto = { listKey: null, keys: new Set(), sent: '' };
+    function runnerContentAutoActive() {
+      return !runnerContentSearchOn() && runnerContentAuto.listKey !== null && runnerContentAuto.listKey === runnerListKey();
+    }
+    /** Was this row found by its text: every row with the switch on, else the rows the automatic search added. */
+    function runnerRowFoundInside(fp) {
+      if (runnerContentSearchOn()) return true;
+      return !!fp && runnerContentAutoActive() && runnerContentAuto.keys.has(pathNormKey(fp));
+    }
+    /** The words to mark in a row's line and the Viewer, for a file found by its text; else none. */
+    function runnerContentTermsFor(fp) {
+      return runnerRowFoundInside(fp) ? runnerContentTerms(document.getElementById('query')?.value || '') : [];
+    }
+    /** The query for an automatic search inside files, or '' where this search does not call for one: the switch
+        is on already, the names matched more than a few, or the box holds no word to look for. */
+    function runnerContentAutoQuery(query, nameHits) {
+      if (runnerContentSearchOn() || nameHits > RUNNER_CONTENT_AUTO.maxNameHits) return '';
+      if (!runnerContentTerms(query).length) return '';
+      return runnerQueryForEverything(query, true);
+    }
+    /** Run it once typing has paused: the rows, or null when a newer search (or a keystroke waiting for its
+        debounce) has overtaken this one. */
+    async function runnerContentAutoRows({ runId, searchText, options, cap }) {
+      const overtaken = () => runId !== searchRunSeq || runnerSearchSuperseded() || !!searchDebounceTimer;
+      for (let waited = 0; waited < RUNNER_CONTENT_AUTO.pauseMs; waited += 50) {
+        if (overtaken()) return null;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      if (overtaken()) return null;
+      let r = null;
+      runnerSearchCounters.contentAutoSent++;
+      try {
+        r = await everythingSearchOnce({ searchText, count: cap, options: { ...options, offset: 0 } });
+      } catch (err) {
+        searchDebugLog('runner.contentAuto.error', { runId, err: String((err && err.message) || err) });
+      }
+      if (overtaken()) return null;
+      return r && r.ok && Array.isArray(r.rows) ? r.rows : [];
     }
 
     let runnerContentIndex = null;
@@ -4163,11 +4231,14 @@
       if (folder && q) head = 'Nothing ' + (runnerThisFolderOnlyOn() ? 'in ' : 'below ') + name + ' matches ‘' + q + '’';
       else if (folder) head = 'Nothing in ' + name;
       else if (q) head = 'Nothing matches ‘' + q + '’';
+      const lookedInside = runnerContentAutoActive() && !!q;
+      if (lookedInside) head += ', by name or inside files';
       const parts = [head];
       const chips = runnerActiveFilterChips().filter((c) => c.narrows !== false).map((c) => c.label());
       if (chips.length) parts.push((chips.length === 1 ? 'Filter on: ' : 'Filters on: ') + chips.join(', '));
       /* An empty search inside files may only mean the files are outside the index. */
       if (runnerContentSearchOn() && q) parts.push(runnerContentCoverageText());
+      else if (lookedInside && runnerContentCoverageGap()) parts.push('Inside files: ' + runnerContentCoverageGap());
       if (folder) parts.push('Enter: search everywhere');
       return parts.join(' · ');
     }
@@ -5164,7 +5235,7 @@
       if (crumbs && typeof ResizeObserver === 'function') new ResizeObserver(() => fitRunnerBreadcrumb()).observe(crumbs);
       window.addEventListener('focus', () => {
         refreshRunnerWindowsRecent();
-        if (runnerContentSearchOn()) void refreshRunnerContentIndex();
+        if (runnerContentSearchOn() || runnerContentIndex) void refreshRunnerContentIndex();
       });
     }
 
@@ -8255,8 +8326,24 @@
         }
         mdAutosaveTargetPath = null;
         mdAutosaveLoadedText = null;
-        const rTxt = await window.tagBrowser.readTextFile({ fullPath: targetFp });
+        /* A file over TEXT_PREVIEW_MAX_BYTES shows its beginning, as plain text, read-only: drawn whole, a 14 MB
+           text file held the window for 28 s and took it to 1.5 GB (11 December 2026). Nothing arms the write. */
+        const rTxt = await window.tagBrowser.readTextFile({ fullPath: targetFp, maxBytes: TEXT_PREVIEW_MAX_BYTES });
         if (!propsViewStill(targetFp)) return;
+        if (rTxt.ok && rTxt.truncated) {
+          const head = String(rTxt.text || '').slice(0, TEXT_PREVIEW_MAX_CHARS);
+          const mb = (n) => Math.max(1, Math.round(n / (1024 * 1024))) + ' MB';
+          setViewerMdValue('mdFile', head);
+          activeMdPath = null;
+          document.getElementById('mdFilePreview').innerHTML =
+            '<p class="text-muted small mb-2">' +
+            escapeHtmlForPreview('The beginning of a ' + mb(rTxt.size) + ' file, read-only. Open it to see or edit the rest.') +
+            '</p>' +
+            editableTextPreviewHtml(head, null);
+          resetViewerDocEditorChrome();
+          syncViewerCopyButton();
+          return;
+        }
         if (rTxt.ok) {
           setViewerMdValue('mdFile', rTxt.text);
           mdAutosaveTargetPath = targetFp;
@@ -9730,7 +9817,7 @@
       if (!raw) return raw;
       if (searchOpts.optPath) return raw;
       /* Names only means nothing to a search of the text. */
-      if (runnerContentSearchOn()) return raw;
+      if (runnerContentSearchOn() || /(^|\s)!?content:/i.test(raw)) return raw;
       if (/^nopath:/i.test(raw)) return raw;
       if (/<|>/.test(raw)) return raw;
       return 'nopath:<' + raw + '>';
@@ -13211,11 +13298,8 @@
     /* Where each PDF's line came from, its page and the matched words as written, so the Viewer opens a matched
        PDF there with the words highlighted (pdfViewParams). */
     const runnerContentPages = new Map();
-    function runnerContentTermsKey() {
-      return runnerContentSearchOn() ? runnerContentTerms(document.getElementById('query')?.value || '').join('\u0001') : '';
-    }
     function runnerContentHitFor(fp) {
-      const want = fp ? runnerContentTermsKey() : '';
+      const want = fp ? runnerContentTermsFor(fp).join('\u0001') : '';
       const hit = want && runnerContentPages.get(pathNormKey(fp));
       return hit && hit.terms === want ? hit : null;
     }
@@ -13228,7 +13312,7 @@
     const VIEWER_HIT_MARKS_MAX = 300;
     function markViewerContentHits(fp) {
       const CS = window.ContentSnippet;
-      const terms = runnerContentSearchOn() ? runnerContentTerms(document.getElementById('query')?.value || '') : [];
+      const terms = runnerContentTermsFor(fp);
       const host = ['mdFilePreview', 'officePreview', 'textPreviewPre']
         .map((id) => document.getElementById(id))
         .find((el) => el && el.isConnected && !el.closest('.d-none'));
@@ -13337,7 +13421,7 @@
         1.5 s, since Chromium's PDF viewer reads the page and words only when the PDF loads. Measured: once the
         reader runs, a PDF's line takes 16-55 ms, and the file read runs alongside. */
     function viewerPdfHitReady(fp, row) {
-      const terms = runnerContentSearchOn() ? runnerContentTerms(document.getElementById('query')?.value || '') : [];
+      const terms = runnerContentTermsFor(fp);
       if (!terms.length || !window.tagBrowser?.contentSnippet || runnerContentHitFor(fp)) return Promise.resolve();
       const key = runnerSnippetKey(fp, modifiedTimeMs(row), terms);
       if (runnerSnippetCache.has(key)) return Promise.resolve();
@@ -13373,7 +13457,7 @@
       renderRunnerRankNote();
       /* Highlight #query in name/path when enabled (Settings). */
       const qTrim = (document.getElementById('query')?.value || '').trim();
-      const contentTerms = runnerContentSearchOn() ? runnerContentTerms(qTrim) : [];
+      const contentTerms = runnerContentSearchOn() || runnerContentAutoActive() ? runnerContentTerms(qTrim) : [];
       const queryNeedle = isHighlightMatchedNamesOn() && qTrim ? qTrim : null;
       /* Each star's place in the stars list, 1-based: the first nine carry their Ctrl+Shift number on the star. */
       const starPlace = new Map(loadFavouriteFolders().map((p, i) => [pathNormKey(p), i + 1]));
@@ -13425,7 +13509,7 @@
         const tdName = document.createElement('td');
         tdName.className = 'min-w-0';
         tdName.appendChild(renderNameCell(row, parsedName, queryNeedle));
-        if (contentTerms.length && !rowIsFolder(row)) addRunnerContentSnippet(tdName, fp, modifiedTimeMs(row), contentTerms);
+        if (contentTerms.length && !rowIsFolder(row) && runnerRowFoundInside(fp)) addRunnerContentSnippet(tdName, fp, modifiedTimeMs(row), contentTerms);
         const nameTipLines = [parsedName.pretty];
         if (parsedName.tags.length) {
           nameTipLines.push(
@@ -15165,10 +15249,56 @@
         else if (fileOnly) extra = extra.filter((r) => !rowIsFolder(r));
         got = mergeSearchRowsDedupe(got, extra);
       }
+      const rowsOnScreen = lastRows;
+      const autoOnScreen = runnerContentAuto;
+      let contentAuto = { listKey: null, keys: new Set(), sent: '' };
+      runnerContentAuto = contentAuto;
       lastRows = got;
       dedupeLastRowsByPathKey(); // Everything can repeat the same path in one page, which would list it twice.
       sortLastRowsForDisplay();
       applyTagRenamePendingToLastRows();
+      /* Few names matched: the text is searched too (RUNNER_CONTENT_AUTO), counting the names the list shows. */
+      const listKey = selectAfterSearchKeyFor(query, rootFolder);
+      const autoWords = usedLocalFolderFallback || fo ? '' : runnerContentAutoQuery(query, listRowsForUi().length);
+      if (autoWords) {
+        let found;
+        let autoText;
+        if (quietAutoRefreshRender && autoOnScreen.listKey === listKey) {
+          /* An auto-refresh tick keeps the files the text search found: a content query costs Everything about a
+             second, every five seconds while the window has the focus (37 minutes of ticks on one word on
+             11 December 2026). The names are searched as usual; F5 asks the content index again. */
+          found = rowsOnScreen.filter((r) => autoOnScreen.keys.has(pathNormKey(fullPathForRow(r))));
+          autoText = autoOnScreen.sent;
+        } else {
+          /* A new list shows its names while the text is searched. The same list searched again keeps the rows on
+             screen until the text search is back, or its files would go and come back. */
+          if (autoOnScreen.listKey === listKey) {
+            lastRows = rowsOnScreen;
+            runnerContentAuto = autoOnScreen;
+          } else if (!quietAutoRefreshRender && !runnerSearchSuperseded()) {
+            renderTable();
+            selectRowAfterSearch(query, rootFolder, { early: true });
+          }
+          autoText = everythingSearchTextForUi(ceilingNorms, rootFolder, autoWords, recursive);
+          found = await runnerContentAutoRows({ runId, searchText: autoText, options, cap });
+          if (found == null) return;
+        }
+        const inside = fileOnly ? found.filter((r) => !rowIsFolder(r)) : found;
+        const nameKeys = new Set(got.map((r) => pathNormKey(fullPathForRow(r))));
+        const keys = new Set(inside.map((r) => pathNormKey(fullPathForRow(r))).filter((k) => k && !nameKeys.has(k)));
+        contentAuto = { listKey, keys, sent: autoText };
+        got = mergeSearchRowsDedupe(got, inside);
+        lastRows = got;
+        /* What the index covers, for the empty-list line: an ini read, cached in main. */
+        if (!runnerContentIndex) await refreshRunnerContentIndex();
+        if (runId !== searchRunSeq || runnerSearchSuperseded()) return;
+      }
+      runnerContentAuto = contentAuto;
+      if (autoWords) {
+        dedupeLastRowsByPathKey();
+        sortLastRowsForDisplay(); // after runnerContentAuto is set: rows found by their text rank after the names
+        applyTagRenamePendingToLastRows();
+      }
       searchDebugLog('runSearch.single.final', {
         runId,
         usedFallbackSort: !!res.usedFallbackSort,
@@ -17018,6 +17148,7 @@
           runnerSearchCounters.run = 0;
           runnerSearchCounters.stepAside = 0;
           runnerSearchCounters.extraSent = 0;
+          runnerSearchCounters.contentAutoSent = 0;
         },
         refreshNow: () => refreshResultsFromUi(),
         scheduleSearch: () => scheduleSearch(),
@@ -17111,6 +17242,10 @@
           recency: recencyFilterMode(),
           sent: lastMainSearchText,
           sentExtra: lastRunnerExtraSearchTexts,
+          sentInside: runnerContentAutoActive() ? runnerContentAuto.sent : '',
+          foundInside: listRowsForUi()
+            .map((r) => fullPathForRow(r))
+            .filter((p) => runnerContentAutoActive() && runnerContentAuto.keys.has(pathNormKey(p))),
           viewerOff: document.body.classList.contains('tagfox-runner-viewer-off'),
           focusInList: !!document.activeElement?.closest?.('#resultsWrap'),
         }),

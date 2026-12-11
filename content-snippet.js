@@ -1,8 +1,8 @@
 'use strict';
 
-/* Search inside files: where a text matches the typed words. Main uses it for the line under a file's name
-   (text and Word files), the PDF reader (pdf-text-worker.js) for PDFs, and the window to mark the words in the
-   Viewer, so every place matches alike. Loaded with require() in Node and as a plain script in the window
+/* Search inside files: where a text matches the typed words. The file reader (content-snippet-worker.js) uses it
+   for the line under a file's name, and the window to mark the words in the Viewer, so every place matches
+   alike. Loaded with require() in Node and as a plain script in the window
    (window.ContentSnippet). */
 (function (global) {
   /** Case and accents folded for matching, in any script: accents by Unicode decomposition, case by the locale. */

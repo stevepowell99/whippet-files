@@ -120,8 +120,9 @@ Whippet does not search the disk itself. It asks [Everything](https://www.voidto
 
 ### Searching inside files
 
-- `Ctrl`+`Shift`+`F`, or the `/` command **Search inside files**, looks for the words in the text of files instead of their names, so a fragment you half remember (`valuati`) finds the document it is in, wherever that is. Under each file, the line it matched shows with the words marked, and for a PDF the page it is on. The Viewer opens the file at that place with the words highlighted, a PDF included.
-- A chip, **Searching inside files**, says the switch is on, and the same key or the chip's × turns it off. File types (`.docx`), a minus (`-draft`), folders, tags and recency work as usual.
+- When five or fewer names match what you typed, Whippet also looks for the words in the text of files, once you pause typing, so a fragment you half remember (`valuati`) finds the document it is in, wherever that is. The files found this way come after the name matches, and a note above the list says how many there are. When more names match, the list shows names only.
+- Under each file found by its text, the line it matched shows with the words marked, and for a PDF the page it is on. The Viewer opens the file at that place with the words highlighted, a PDF included. A text file over 2 MB shows only its beginning in the Viewer.
+- `Ctrl`+`Shift`+`F`, or the `/` command **Search inside files**, searches the text of files only, however many names match. A chip, **Searching inside files**, says the switch is on, and the same key or the chip's × turns it off. File types (`.docx`), a minus (`-draft`), folders, tags and recency work as usual either way.
 - Quotes work as they do in a web search: `"causal mapping"` finds the two words together and in that order, while `causal mapping` finds files with both words anywhere in them. `-"first draft"` leaves out files containing the phrase.
 - The text comes from Everything's content index, which has to be switched on in Everything itself: **Tools**, **Options**, **Indexes**, **Content**, with the folders and file types to read (Markdown files are not on Everything's own list: add `*.md`). Point at the chip to see what the index covers. When the folder you are in, or the file type you typed, is outside it, the chip says so, since Whippet can then find nothing there.
 
