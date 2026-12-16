@@ -4531,6 +4531,25 @@ function registerWebEditorToolbarIpcOnce() {
   });
 }
 
+/** British spellcheck and a right-click menu for a gmist window. Electron checks against its session's
+ *  spellchecker languages, not the page's lang attribute, and builds no context menu of its own. */
+function attachSpellcheckMenu(wc) {
+  const ses = wc.session;
+  const gb = ses.availableSpellCheckerLanguages.includes('en-GB') ? ['en-GB'] : null;
+  if (gb) ses.setSpellCheckerLanguages(gb);
+  else console.warn('en-GB is not an available spellchecker language; gmist spellcheck stays on the default');
+  wc.on('context-menu', (_event, params) => {
+    const items = params.dictionarySuggestions.map((label) => ({ label, click: () => wc.replaceMisspelling(label) }));
+    if (params.misspelledWord) {
+      if (!items.length) items.push({ label: 'No suggestions', enabled: false });
+      items.push({ label: 'Add to dictionary', click: () => ses.addWordToSpellCheckerDictionary(params.misspelledWord) }, { type: 'separator' });
+    }
+    if (params.isEditable) items.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' });
+    else if (params.selectionText) items.push({ role: 'copy' });
+    if (items.length) Menu.buildFromTemplate(items).popup();
+  });
+}
+
 function mountWebEditorBrowserViews(win, targetUrlArg, useBounds, kind) {
   const url = String(targetUrlArg || '').trim();
   const contentBV = new BrowserView({
@@ -4566,6 +4585,7 @@ function mountWebEditorBrowserViews(win, targetUrlArg, useBounds, kind) {
 
   attachPageZoomShortcuts(contentBV.webContents);
   attachWebEditorContentNavigationSync(win, contentBV.webContents);
+  if (kind === WEB_EDITOR_KINDS.gmistLocal || kind === WEB_EDITOR_KINDS.gmistOnline) attachSpellcheckMenu(contentBV.webContents);
   if (kind === WEB_EDITOR_KINDS.gmistLocal || kind === WEB_EDITOR_KINDS.gmistOnline) {
     contentBV.webContents.setWindowOpenHandler(({ url: openUrl, frameName }) => {
       /* gmist's Present opens its speaker notes in a popup by this name, where the browser has no
