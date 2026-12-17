@@ -567,6 +567,14 @@
               <span id="everythingSetupNote" class="small text-muted" role="status" aria-live="polite"></span>
             </div>
           </div>
+          <!-- Column header: a click sorts by the column, a second click reverses it (renderer.js, runnerColHeadClick). -->
+          <div id="runnerColHead" class="tagfox-runner-colhead d-none" role="toolbar" aria-label="Sort by column">
+            <button type="button" tabindex="-1" data-sort-col="name" title="Sort by name; again for Z to A">Name</button>
+            <span></span>
+            <button type="button" tabindex="-1" data-sort-col="size" title="Largest first; again for smallest first">Size</button>
+            <button type="button" tabindex="-1" data-sort-col="date" title="Newest first; again for oldest first">Modified</button>
+            <span></span>
+          </div>
           <table class="table table-sm mb-0" id="resultsTable">
           <tbody id="tbody"></tbody>
         </table>

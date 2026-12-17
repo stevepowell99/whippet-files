@@ -2306,6 +2306,54 @@ body.tagfox-runner .results-wrap.card {
 body.tagfox-runner #resultsScroll {
   padding: 0.35rem 0.35rem 2.6rem;
 }
+/* Column header: one faint line on the rows' own grid, so Size and Modified sit over their columns. It sticks
+   at the top, and the scroll padding keeps a row scrolled into view from going under it. */
+body.tagfox-runner #resultsScroll {
+  scroll-padding-top: 1.5rem;
+}
+body.tagfox-runner #runnerColHead:not(.d-none) {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) 3rem 4.9rem 1.8rem;
+  column-gap: 0.75rem;
+  align-items: center;
+  height: 1.75rem;
+  margin-top: -0.35rem;
+  padding: 0.35rem 0.35rem 0 2.15rem;
+  background: var(--runner-surface);
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+}
+body.tagfox-runner.tagfox-multi-checked #runnerColHead:not(.d-none) {
+  padding-left: 3.5rem;
+}
+body.tagfox-runner #runnerColHead > button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: color-mix(in srgb, var(--runner-muted) 75%, transparent);
+  font-size: 0.68rem;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+body.tagfox-runner #runnerColHead > button {
+  text-align: left;
+}
+body.tagfox-runner #runnerColHead > button[data-sort-col='date'] {
+  text-align: right;
+}
+body.tagfox-runner #runnerColHead > button:hover,
+body.tagfox-runner #runnerColHead > button.tagfox-runner-colhead--on {
+  color: var(--runner-ink);
+}
+body.tagfox-runner #runnerColHead > button[data-sort-dir='desc']::after {
+  content: ' ↓';
+}
+body.tagfox-runner #runnerColHead > button[data-sort-dir='asc']::after {
+  content: ' ↑';
+}
 body.tagfox-runner #resultsTable,
 body.tagfox-runner #resultsTable > tbody {
   display: block;

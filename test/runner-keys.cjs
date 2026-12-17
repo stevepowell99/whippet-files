@@ -162,7 +162,7 @@ async function main() {
     await click('#runnerFilterChips [data-filter-id="sort"] > span');
     let items = await panelItems();
     check(
-      !!items && items.ids.length === 5 && items.ids.every((id) => id.startsWith('sort-')) && !items.heads,
+      !!items && items.ids.length === 7 && items.ids.every((id) => id.startsWith('sort-')) && !items.heads,
       `a click on the sort chip lists only the sort orders (${items ? items.ids.join(', ') : 'panel shut'})`
     );
     await click('#runnerOptsPanel [data-cmd-id="sort-name"]');
@@ -561,11 +561,12 @@ async function main() {
     check(o.open && o.active === 'sort-smart', `Alt+O opens the options with the first one chosen (${JSON.stringify(o)})`);
     await key('ArrowDown', 'ArrowDown', 40);
     await key('ArrowDown', 'ArrowDown', 40);
+    await key('ArrowDown', 'ArrowDown', 40);
     await key('Enter', 'Enter', 13, 0, '\r');
     await drv.settle('alt o enter');
     o = await opts();
     s = await R();
-    check(o.open && o.active === 'sort-name' && o.activeOn && s.sort === 'name', `Down twice and Enter switches on Sort by name, leaving the panel open (${JSON.stringify(o)}, sort ${s.sort})`);
+    check(o.open && o.active === 'sort-name' && o.activeOn && s.sort === 'name', `Down three times and Enter switches on Sort by name, leaving the panel open (${JSON.stringify(o)}, sort ${s.sort})`);
     const beforeEsc = await R();
     await key('Escape', 'Escape', 27);
     s = await R();

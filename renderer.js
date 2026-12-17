@@ -2708,8 +2708,9 @@
     /** Scope and query the render window was last reset for. */
     let runnerRenderKey = null;
 
-    /** 'smart' re-ranks; 'date' (newest first), 'name', 'size' (largest first) and 'size-asc' are plain sorts. */
-    const RUNNER_SORTS = ['smart', 'date', 'name', 'size', 'size-asc'];
+    /** 'smart' re-ranks; the rest are plain sorts, each with its reverse ('date' is newest first, 'size'
+        largest first), which a second click on the column's header gives (runnerColHeadClick). */
+    const RUNNER_SORTS = ['smart', 'date', 'date-asc', 'name', 'name-desc', 'size', 'size-asc'];
     let runnerSort = 'smart';
     /** Scope and query the selection was last reset for: a new list selects its top row. */
     let selectAfterSearchKey = null;
@@ -2750,7 +2751,8 @@
 
     /** Everything's sort column for one of Runner's sorts; smart asks for the newest first and then re-ranks. */
     function runnerSortColumnFor(sort) {
-      if (sort === 'name') return { col: 'name', asc: true };
+      if (sort === 'name' || sort === 'name-desc') return { col: 'name', asc: sort === 'name' };
+      if (sort === 'date-asc') return { col: 'date_modified', asc: true };
       if (sort === 'size' || sort === 'size-asc') return { col: 'size', asc: sort === 'size-asc' };
       return { col: 'date_modified', asc: false };
     }
@@ -3444,6 +3446,24 @@
       void runSearchNow();
     }
 
+    /** The header over the list: a click on Name, Size or Modified sorts by it and a second click reverses
+        it, as in Explorer and Everything. It sets the same sort as the chip, the panel and the / list. */
+    const RUNNER_COL_SORTS = { name: ['name', 'name-desc'], size: ['size', 'size-asc'], date: ['date', 'date-asc'] };
+    function runnerColHeadClick(col) {
+      const pair = RUNNER_COL_SORTS[col];
+      if (pair) setRunnerSort(runnerSort === pair[0] ? pair[1] : pair[0]);
+    }
+    function renderRunnerColHead(hasRows) {
+      const head = document.getElementById('runnerColHead');
+      if (!head) return;
+      head.classList.toggle('d-none', !hasRows);
+      for (const b of head.querySelectorAll('[data-sort-col]')) {
+        const on = RUNNER_COL_SORTS[b.dataset.sortCol].includes(runnerSort);
+        b.classList.toggle('tagfox-runner-colhead--on', on);
+        b.dataset.sortDir = on ? (runnerSortColumnFor(runnerSort).asc ? 'asc' : 'desc') : '';
+      }
+    }
+
     function runnerSetOpt(id, on) {
       searchOpts[id] = !!on;
     }
@@ -3751,7 +3771,9 @@
     const RUNNER_COMMANDS = [
       { id: 'sort-smart', group: 'Sort', label: 'Sort: smart (name matches, recent, starred, used)', isOn: () => runnerSort === 'smart', run: () => setRunnerSort('smart') },
       { id: 'sort-date', group: 'Sort', label: 'Sort by date, newest first', isOn: () => runnerSort === 'date', run: () => setRunnerSort('date') },
+      { id: 'sort-date-asc', group: 'Sort', label: 'Sort by date, oldest first', isOn: () => runnerSort === 'date-asc', run: () => setRunnerSort('date-asc') },
       { id: 'sort-name', group: 'Sort', label: 'Sort by name', isOn: () => runnerSort === 'name', run: () => setRunnerSort('name') },
+      { id: 'sort-name-desc', group: 'Sort', label: 'Sort by name, Z to A', isOn: () => runnerSort === 'name-desc', run: () => setRunnerSort('name-desc') },
       { id: 'sort-size', group: 'Sort', label: 'Sort by size, largest first', isOn: () => runnerSort === 'size', run: () => setRunnerSort('size') },
       { id: 'sort-size-asc', group: 'Sort', label: 'Sort by size, smallest first', isOn: () => runnerSort === 'size-asc', run: () => setRunnerSort('size-asc') },      { id: 'edit-tags', group: 'Tags', label: 'Edit tags of the selected or checked rows', run: () => runnerEditTags() },
       /* One filter per vocabulary word; the options panel draws these as a row of small buttons. */
@@ -4076,7 +4098,7 @@
         narrows: false,
         on: () => runnerSort !== 'smart',
         label: () =>
-          ({ date: 'Sorted by date', name: 'Sorted by name', size: 'Largest first', 'size-asc': 'Smallest first' })[runnerSort],
+          ({ date: 'Sorted by date', 'date-asc': 'Oldest first', name: 'Sorted by name', 'name-desc': 'Name, Z to A', size: 'Largest first', 'size-asc': 'Smallest first' })[runnerSort],
         reset: () => setRunnerSort('smart'),
         choices: (cmd) => cmd.group === 'Sort',
       },
@@ -5219,6 +5241,13 @@
         e.stopPropagation();
         runRunnerCommand(runnerCmdMatches[Number(b.dataset.idx)]);
         focusQueryBox(false);
+      });
+      /* The column header: the focus stays where it was, as for a chip, so typing carries on. */
+      const colHead = document.getElementById('runnerColHead');
+      colHead?.addEventListener('mousedown', (e) => e.preventDefault());
+      colHead?.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-sort-col]');
+        if (b) runnerColHeadClick(b.dataset.sortCol);
       });
       document.addEventListener('pointerdown', (e) => {
         runnerShowCtrlHints(false);
@@ -13455,6 +13484,7 @@
       const rowsForDisplay = listRowsForUi();
       renderRunnerFilterChips();
       renderRunnerRankNote();
+      renderRunnerColHead(rowsForDisplay.length > 0);
       /* Highlight #query in name/path when enabled (Settings). */
       const qTrim = (document.getElementById('query')?.value || '').trim();
       const contentTerms = runnerContentSearchOn() || runnerContentAutoActive() ? runnerContentTerms(qTrim) : [];

@@ -14,6 +14,7 @@
 //     command smallest first, a smaller unit is fainter, and a cell has a tooltip only where it says more
 //     than the cell;
 //   - after a sort change, Alt+Left goes to the search before and keeps the sort;
+//   - the column header sorts by the column clicked, a second click reverses it, and Modified sits over the dates;
 //   - a deadline range or shown hide-until files show as chips whose x clears them, the / due and hidden-until
 //     commands set them, and from an empty box a deadline range looks below the folder;
 //   - "Show only starred items" lists just the stars under the folder, wherever they are below it;
@@ -422,7 +423,34 @@ async function main() {
       s.query === 'sizecheck' && s.sort === 'name' && JSON.stringify(sizeOrder()) === JSON.stringify(byName),
       `after a sort change Alt+Left goes to the search before, still by name (box "${s.query}", sort ${s.sort}: ${sizeOrder().map((p) => path.basename(p))})`
     );
+    // The column header: a click on the sorted column reverses it, a click on another sorts by that, and the
+    // header's Modified sits over the rows' dates.
+    const colHead = (col) => drv.ev(`(() => { const b = document.querySelector('#runnerColHead [data-sort-col="${col}"]'); if (b) b.click(); return !!b; })()`);
+    const headState = () =>
+      drv.ev(`(() => {
+        const h = document.getElementById('runnerColHead');
+        const on = h && [...h.querySelectorAll('.tagfox-runner-colhead--on')].map((b) => b.dataset.sortCol + ':' + b.dataset.sortDir);
+        const date = h && h.querySelector('[data-sort-col="date"]').getBoundingClientRect();
+        const cell = document.querySelector('#resultsTable > tbody > tr > td:last-child')?.getBoundingClientRect();
+        return { shown: !!h && !h.classList.contains('d-none') && h.offsetHeight > 0, on, dateRight: date && date.right, cellRight: cell && cell.right };
+      })()`);
+    let hs = await headState();
+    check(hs.shown && JSON.stringify(hs.on) === '["name:asc"]', `the header shows over the list with Name marked as the sort (${JSON.stringify(hs)})`);
+    check(hs.dateRight && hs.cellRight && Math.abs(hs.dateRight - hs.cellRight) < 2, `Modified sits over the dates (header right ${hs.dateRight}, cell right ${hs.cellRight})`);
+    await colHead('name');
+    await drv.settle('header name again');
+    s = await R();
+    check(s.sort === 'name-desc' && JSON.stringify(sizeOrder()) === JSON.stringify([...byName].reverse()), `a second click on Name sorts Z to A (${s.sort}: ${sizeOrder().map((p) => path.basename(p))})`);
+    check(s.chips.includes('sort'), 'the reversed sort shows as the sort chip');
+    await colHead('size');
+    await drv.settle('header size');
+    s = await R();
+    hs = await headState();
+    check(s.sort === 'size' && JSON.stringify(sizeOrder()) === JSON.stringify(sizeFiles.map(norm)) && JSON.stringify(hs.on) === '["size:desc"]', `a click on Size sorts largest first and marks Size (${s.sort}, ${JSON.stringify(hs.on)})`);
     await drv.T('setRunnerSort', 'smart');
+    await drv.settle('smart again');
+    hs = await headState();
+    check(hs.shown && hs.on.length === 0, `in the smart order the header marks no column (${JSON.stringify(hs.on)})`);
 
     // A deadline range or a shown hide-until shows as a chip whose x clears it.
     await drv.T('setQuery', 'chipcheck');
