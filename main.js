@@ -2474,7 +2474,7 @@ function toggleMainWindowFromGlobalShortcut() {
     const tRestore = Date.now();
     w.show();
     const tShow = Date.now();
-    w.focus();
+    focusInFront(w);
     /* Tell the renderer this was the shortcut and not an alt-tab or a click, so it selects the query. */
     try {
       w.webContents.send('tagfox-hotkey-raised');
@@ -2541,8 +2541,15 @@ function raiseMainWindowForShortcut() {
   minimiseWebEditorWindows();
   if (w.isMinimized()) w.restore();
   w.show();
-  w.focus();
+  focusInFront(w);
   return w;
+}
+
+/** focus() for a global shortcut, when Whippet is in the background and Windows may refuse it. */
+function focusInFront(w) {
+  w.focus();
+  const front = fileDialogHandoff.takeForeground(w.getNativeWindowHandle());
+  if (front === 'taken' || front === 'refused') mainPerfLog('shortcut raise: not in front after focus(), ' + front);
 }
 
 /** Bring main window forward and open the renderer Quick TODO strip (global shortcut). */

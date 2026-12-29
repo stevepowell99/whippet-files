@@ -62,6 +62,10 @@ function load() {
       SendTextIn: user32.func('SendMessageTimeoutW', 'intptr_t', ['HWND', 'uint32_t', 'uintptr_t', 'str16', 'uint32_t', 'uint32_t', koffi.out(koffi.pointer('uintptr_t'))]),
       SendInts: user32.func('SendMessageTimeoutW', 'intptr_t', ['HWND', 'uint32_t', 'intptr_t', 'intptr_t', 'uint32_t', 'uint32_t', koffi.out(koffi.pointer('uintptr_t'))]),
       PostCommand: user32.func('PostMessageW', 'bool', ['HWND', 'uint32_t', 'uintptr_t', 'HWND']),
+      /* Handles as plain numbers, for Whippet's own windows, whose handle Electron gives as bytes. */
+      ForegroundValue: user32.func('GetForegroundWindow', 'intptr_t', []),
+      SetForegroundValue: user32.func('SetForegroundWindow', 'bool', ['intptr_t']),
+      MouseEvent: user32.func('mouse_event', 'void', ['uint32_t', 'int32_t', 'int32_t', 'uint32_t', 'uintptr_t']),
       OpenProcess: kernel32.func('void * __stdcall OpenProcess(uint32_t dwDesiredAccess, bool bInheritHandle, uint32_t dwProcessId)'),
       QueryFullProcessImageNameW: kernel32.func('bool __stdcall QueryFullProcessImageNameW(void *hProcess, uint32_t dwFlags, _Out_ uint16_t *lpExeName, _Inout_ uint32_t *lpdwSize)'),
       CloseHandle: kernel32.func('bool __stdcall CloseHandle(void *hObject)'),
@@ -80,6 +84,7 @@ const EM_SETSEL = 0x00b1;
 const SMTO_ABORTIFHUNG = 0x0002;
 const GW_OWNER = 4;
 const IDOK = 1;
+const MOUSEEVENTF_MOVE = 0x0001;
 const OPEN_BOX_ID = 1148;
 const SAVE_BOX_ID = 1001;
 const FOLDER_BOX_ID = 1152;
@@ -245,6 +250,23 @@ function textForDialog(kind, fp, isFolder, currentName) {
   return name ? path.win32.join(folder, name) : folder.replace(/[\\/]*$/, '\\');
 }
 
+/**
+ * Make one of Whippet's own windows the window in front; `handle` is BrowserWindow.getNativeWindowHandle().
+ * Windows can refuse a background program that asks after a global shortcut, and only flashes its taskbar
+ * button. A mouse move of no distance is input from this process, after which the request is allowed, and
+ * nothing on screen moves. Returns 'already', 'taken' or 'refused', or '' where user32 cannot be reached.
+ */
+function takeForeground(handle) {
+  const u = load();
+  if (!u) return '';
+  const hwnd = handle.readBigUInt64LE(0);
+  const inFront = () => BigInt(u.ForegroundValue()) === hwnd;
+  if (inFront()) return 'already';
+  u.MouseEvent(MOUSEEVENTF_MOVE, 0, 0, 0, 0);
+  u.SetForegroundValue(hwnd);
+  return inFront() ? 'taken' : 'refused';
+}
+
 /** Bring the dialog forward; call while TagFox is still in front, which is what lets Windows allow it. */
 function bringToFront(target) {
   const c = checkTarget(target);
@@ -286,6 +308,7 @@ module.exports = {
     return c.ok ? { ok: true, kind: c.kind } : c;
   },
   bringToFront,
+  takeForeground,
   sendToFileDialog,
   textForDialog,
 };
