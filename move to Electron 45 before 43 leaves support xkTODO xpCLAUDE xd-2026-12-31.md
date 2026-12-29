@@ -11,4 +11,5 @@ Whippet went from Electron 33 to 43.8.7 on 9 November 2026, which cleared every 
   - `install-electron` runs in `postinstall`, since Electron 42 stopped downloading its binary on install
   - The `console-message` handler takes the event object
 - **Left in npm audit on 9 November:** 6 moderate findings, all one `minimatch` denial-of-service issue inside electron-builder's macOS packaging path, build time only
+- **Clear in the same move:** GitHub listed 23 open Dependabot alerts on 29 December 2026, all in development dependencies (`tar` 19, `cross-spawn` 3, one of them critical, `minimatch` 1); updating `electron-builder` is the likely fix
 - **Source:** the Electron breaking-changes page, https://www.electronjs.org/docs/latest/breaking-changes
