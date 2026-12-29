@@ -2548,8 +2548,19 @@ function raiseMainWindowForShortcut() {
 /** focus() for a global shortcut, when Whippet is in the background and Windows may refuse it. */
 function focusInFront(w) {
   w.focus();
-  const front = fileDialogHandoff.takeForeground(w.getNativeWindowHandle());
-  if (front === 'taken' || front === 'refused') mainPerfLog('shortcut raise: not in front after focus(), ' + front);
+  const handle = w.getNativeWindowHandle();
+  const first = fileDialogHandoff.takeForeground(handle);
+  if (first !== 'taken' && first !== 'refused') return;
+  /* Look again shortly: Windows may still have been switching, or refusing while a key was held or a menu open. */
+  setTimeout(() => {
+    if (w.isDestroyed() || !w.isVisible()) return;
+    const before = fileDialogHandoff.foregroundProgram();
+    const later = fileDialogHandoff.takeForeground(handle);
+    mainPerfLog(
+      `shortcut raise: not in front after focus(), ${first}; 250ms later ${later}` +
+        (later === 'already' ? '' : `, behind ${before}`)
+    );
+  }, 250);
 }
 
 /** Bring main window forward and open the renderer Quick TODO strip (global shortcut). */

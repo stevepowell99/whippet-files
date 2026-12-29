@@ -267,6 +267,18 @@ function takeForeground(handle) {
   return inFront() ? 'taken' : 'refused';
 }
 
+/** The program and window class in front, for the log: never the title, which can hold anything. */
+function foregroundProgram() {
+  const u = load();
+  if (!u) return '';
+  try {
+    const h = u.GetForegroundWindow();
+    return h ? `${exeBaseName(u, pidOf(u, h)) || 'unknown program'} (${className(u, h)})` : 'no window';
+  } catch (_) {
+    return 'unknown';
+  }
+}
+
 /** Bring the dialog forward; call while TagFox is still in front, which is what lets Windows allow it. */
 function bringToFront(target) {
   const c = checkTarget(target);
@@ -309,6 +321,7 @@ module.exports = {
   },
   bringToFront,
   takeForeground,
+  foregroundProgram,
   sendToFileDialog,
   textForDialog,
 };
