@@ -2531,8 +2531,8 @@ function toggleMainWindowFromGlobalShortcut() {
   }
 }
 
-/** Raise the main window for a global shortcut that then asks the renderer to do something; null if there is none. */
-function raiseMainWindowForShortcut() {
+/** Raise the main window from outside Whippet (a global shortcut, a second launch); null if there is none. */
+function raiseMainWindow() {
   const w =
     mainWindowRef && !mainWindowRef.isDestroyed()
       ? mainWindowRef
@@ -2545,7 +2545,7 @@ function raiseMainWindowForShortcut() {
   return w;
 }
 
-/** focus() for a global shortcut, when Whippet is in the background and Windows may refuse it. */
+/** focus() when Whippet is in the background, where Windows may refuse it. */
 function focusInFront(w) {
   w.focus();
   const handle = w.getNativeWindowHandle();
@@ -2557,7 +2557,7 @@ function focusInFront(w) {
     const before = fileDialogHandoff.foregroundProgram();
     const later = fileDialogHandoff.takeForeground(handle);
     mainPerfLog(
-      `shortcut raise: not in front after focus(), ${first}; 250ms later ${later}` +
+      `raise not in front after focus(), ${first}; 250ms later ${later}` +
         (later === 'already' ? '' : `, behind ${before}`)
     );
   }, 250);
@@ -2565,7 +2565,7 @@ function focusInFront(w) {
 
 /** Bring main window forward and open the renderer Quick TODO strip (global shortcut). */
 function openQuickTodoFromGlobalShortcut() {
-  const w = raiseMainWindowForShortcut();
+  const w = raiseMainWindow();
   if (!w) return;
   try {
     w.webContents.send('tagfox-open-quick-todo');
@@ -2576,7 +2576,7 @@ function openQuickTodoFromGlobalShortcut() {
  *  than configurable; a failed registration (another app holds it) is logged at startup. */
 const RECENT_CHANGES_ACCEL = 'Control+Shift+Space';
 function openRecentChangesFromGlobalShortcut() {
-  const w = raiseMainWindowForShortcut();
+  const w = raiseMainWindow();
   if (!w) return;
   try {
     w.webContents.send('tagfox-open-recent-changes');
@@ -3046,13 +3046,7 @@ function registerGlobalViewerDocsIpc() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    const win = BrowserWindow.getAllWindows()[0];
-    if (!win || win.isDestroyed()) return;
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
-  });
+  app.on('second-instance', () => raiseMainWindow());
 }
 
 app.whenReady().then(() => {
@@ -5363,7 +5357,7 @@ ipcMain.handle('file-dialog-send', (_e, payload) => {
   const r = fileDialogHandoff.sendToFileDialog(target, fp, !!payload.isFolder);
   if (!r.ok && w && !w.isDestroyed()) {
     w.show();
-    w.focus();
+    focusInFront(w);
   }
   return r;
 });
