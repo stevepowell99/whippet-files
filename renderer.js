@@ -4799,7 +4799,10 @@
         keys: ['F3', 'Ctrl+F', 'Alt+D'],
         does: 'Back to the search box, with its text selected',
         when: (c) => (c.plain && c.key === 'F3') || c.ctrl('f') || (c.alt && !c.mod && !c.shift && c.k === 'd'),
-        run: () => focusQueryBox(true),
+        run: () => {
+          userSelectsInQueryBox();
+          focusQueryBox(true);
+        },
       },
       /* Ctrl+B, Ctrl+I and Ctrl+U are Everything's own keys for these three. */
       /* VS Code's Find in Files. */
@@ -4875,7 +4878,7 @@
         run: (c) => runnerSwitchBoxAndList(c.inBox),
       },
       { group: 'Move and select', keys: ['Space'], does: 'In the list: check or uncheck the selected row', when: (c) => c.plain && !c.shift && c.key === ' ' && !c.inBox && !c.onControl, run: () => toggleKeyboardRowCheckbox() },
-      { group: 'Move and select', keys: ['Ctrl+A'], does: 'In the search box, select its text; in the list, check every row', when: (c) => c.ctrl('a'), menus: true, run: (c) => (c.inBox ? 'native' : selectAllVisibleResultRows()) },
+      { group: 'Move and select', keys: ['Ctrl+A'], does: 'In the search box, select its text; in the list, check every row', when: (c) => c.ctrl('a'), menus: true, run: (c) => (c.inBox ? (userSelectsInQueryBox(), 'native') : selectAllVisibleResultRows()) },
       {
         group: 'Move and select',
         keys: ['Esc'],
@@ -4967,11 +4970,11 @@
       {
         group: 'Open and act',
         keys: ['Ctrl+C', 'Ctrl+X'],
-        does: 'Copy or cut the selected files, to paste in Explorer (in the search box: with no text selected)',
+        does: 'Copy or cut the selected files, to paste in Explorer. Text you have selected in the search box is copied or cut instead; the selection Whippet puts on it when its shortcut brings it up does not count',
         when: (c) => c.ctrl('c') || c.ctrl('x'),
         menus: true,
         run: (c) => {
-          if (c.textSel) return 'native';
+          if (c.userTextSel) return 'native';
           if (c.k === 'c') void copyShortcutExplorerFiles();
           else void cutShortcutExplorerFiles();
         },
@@ -4982,8 +4985,7 @@
         does: 'Copy their full paths as text',
         when: (c) => c.mod && c.shift && !c.alt && c.k === 'c',
         menus: true,
-        /* Selected text in the box does not take this key, as it takes Ctrl+C: a text box has no use for it, and a
-           raise by the shortcut leaves the whole query selected. */
+        /* Selected text in the box never takes this key, as the user's takes Ctrl+C: a text box has no use for it. */
         run: () => void keyboardCopyFullPathsText(),
       },
       {
@@ -5043,6 +5045,8 @@
         caretEnd: inBox && q.selectionStart === len && q.selectionEnd === len,
         caretStart: inBox && q.selectionStart === 0 && q.selectionEnd === 0,
         textSel: inBox && q.selectionStart !== q.selectionEnd,
+        /* Text the user selected, which takes Ctrl+C and Ctrl+X; a raise's selection is not theirs (raiseSelectionStands). */
+        userTextSel: inBox && q.selectionStart !== q.selectionEnd && !raiseSelectionStands(q),
         /* A held key that started in the text: its repeats must not run on into folder changes. */
         held: e.repeat && inBox && len > 0,
       };
@@ -15416,6 +15420,7 @@
     // (the programmatic alt-tab) so the box always becomes editable on click. pointerdown only, because the
     // focus handler fires programmatically after every search and a heavy cycle there would loop via window.focus.
     document.getElementById('query').addEventListener('pointerdown', () => {
+      userSelectsInQueryBox();
       recoverSearchBoxKeyboardFocus();
     });
     document.getElementById('query').addEventListener('focus', () => {
@@ -16155,8 +16160,27 @@
       /* A fresh tip, glowing, on every raise (Steve, 26 October 2026); the four-minute rotation restarts from here. */
       startDidYouKnowTips();
       if (document.querySelector('.dropdown-menu.show')) return;
-      if (document.hasFocus()) focusQueryBox(true);
+      if (document.hasFocus()) selectQueryForRaise();
       else hotkeyRaiseSelectUntil = Date.now() + HOTKEY_RAISE_FLAG_MS;
+    }
+
+    /* The selection a raise puts on the query is Whippet's, not the user's, so it does not take Ctrl+C and Ctrl+X
+       from the selected rows as text the user selected does (Steve, 30 December 2026). raiseSelectedQuery holds
+       the query the raise selected, and the selection is the raise's while that text is still whole under
+       selection. It is given up when the user selects for themself: a press in the box, Ctrl+A, F3. */
+    let raiseSelectedQuery = null;
+    function selectQueryForRaise() {
+      focusQueryBox(true);
+      const q = document.getElementById('query');
+      raiseSelectedQuery = q && document.activeElement === q && q.value ? q.value : null;
+    }
+    function raiseSelectionStands(q) {
+      if (raiseSelectedQuery === null) return false;
+      if (q.value !== raiseSelectedQuery || q.selectionStart !== 0 || q.selectionEnd !== q.value.length) raiseSelectedQuery = null;
+      return raiseSelectedQuery !== null;
+    }
+    function userSelectsInQueryBox() {
+      raiseSelectedQuery = null;
     }
 
     /** Window 'focus' handler body: true once for a hotkey raise whose message arrived first. */
@@ -16537,11 +16561,22 @@
       void openRowInObsidian(fp);
     }
 
+    /** Set by the #tagfoxtest hook alone: takes the keys' Explorer copies and cuts in place of the clipboard, so
+        a test never writes it. */
+    let explorerClipCatch = null;
+    function explorerClipWrite(op, paths) {
+      if (explorerClipCatch) {
+        explorerClipCatch.push({ op, paths });
+        return { ok: true };
+      }
+      return op === 'cut' ? window.tagBrowser.cutExplorerPaste(paths) : window.tagBrowser.copyExplorerPaste(paths);
+    }
+
     async function copyShortcutExplorerFiles() {
       const status = document.getElementById('statusMain');
       const paths = copyTargetPaths();
       if (!paths.length) return;
-      const r = await window.tagBrowser.copyExplorerPaste(paths);
+      const r = await explorerClipWrite('copy', paths);
       if (!r || !r.ok) setStatusMain((r && r.error) || 'Copy for Explorer failed');
       else
         setStatusMain(
@@ -16573,7 +16608,7 @@
         setStatusMain('Cut not available.');
         return;
       }
-      const r = await window.tagBrowser.cutExplorerPaste(paths);
+      const r = await explorerClipWrite('cut', paths);
       if (!r || !r.ok) setStatusMain((r && r.error) || 'Cut for Explorer failed');
       else
         setStatusMain(
@@ -17122,7 +17157,7 @@
       const hotkeyRaise = takeHotkeyRaiseFlag();
       requestAnimationFrame(() => {
         /* An open menu survives alt-tab; leave its keyboard focus alone or ↑/↓/Enter go to the list. */
-        if (!document.querySelector('.dropdown-menu.show')) hotkeyRaise ? focusQueryBox(true) : focusSearchBox();
+        if (!document.querySelector('.dropdown-menu.show')) hotkeyRaise ? selectQueryForRaise() : focusSearchBox();
         requestAnimationFrame(() => searchDebugFocusSnapshot('window.focus.afterRestore'));
       });
     });
@@ -17197,6 +17232,9 @@
            OS-wide shortcuts. */
         openRecentChanges: () => openRecentChanges(),
         hotkeyRaised: () => onHotkeyRaised(),
+        /* Ctrl+C and Ctrl+X on files: catch them from here on, and what has been caught. */
+        catchExplorerClips: () => ((explorerClipCatch = []), true),
+        explorerClips: () => (explorerClipCatch || []).slice(),
         /* What main's tagfox-file-dialog-target message calls, and what the renderer has asked main to send since. */
         fileDialogTarget: (info) => setFileDialogTarget(info),
         fileDialogSends: () => fileDialogSendLog.slice(),

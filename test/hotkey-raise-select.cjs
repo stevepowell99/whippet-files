@@ -161,6 +161,57 @@ async function main() {
     b = await box();
     check(!!sel && norm(copied) === norm(sel), "Ctrl+Shift+C straight after a raise copies the selected row's path", `selected "${sel}", copied "${copied}"`);
     check(whole(b), 'and leaves the whole query selected, so typing still replaces it', desc(b));
+
+    // Ctrl+C and Ctrl+X straight after a raise act on the selected row too: the raise selected the query, not
+    // the user. Text the user selects still takes both keys, which is the control: after Ctrl+A, after a
+    // double-click in the box, and after F3, the same whole query is under selection and the key is the text
+    // box's. Nothing reaches the real clipboard: the file copies are caught through the test hook, and the text
+    // box's own copy and cut are stopped at their events, which also say that the box was given the key.
+    await T('catchExplorerClips');
+    await ev(`(window.__boxClips = [], ['copy', 'cut'].forEach((t) => document.addEventListener(t, (e) => { window.__boxClips.push(t + ' at #' + (e.target.id || '?')); e.preventDefault(); }, true)), 1)`);
+    const clips = async () => ({ files: (await T('explorerClips')).map((c) => c.op + ' ' + norm(c.paths.join('|'))), box: await ev(`window.__boxClips.slice()`) });
+    const press = async (ch, modifiers = 2) => {
+      const before = await clips();
+      await key(ch, 'Key' + ch.toUpperCase(), ch.toUpperCase().charCodeAt(0), undefined, modifiers);
+      await sleep(300);
+      const after = await clips();
+      return { files: after.files.slice(before.files.length), box: after.box.slice(before.box.length) };
+    };
+    const tookFile = (got, op) => got.files.length === 1 && got.files[0] === op + ' ' + norm(sel) && !got.box.length;
+    const tookText = (got, op) => !got.files.length && got.box.length === 1 && got.box[0] === op + ' at #query';
+    let got = await press('c');
+    b = await box();
+    check(tookFile(got, 'copy') && whole(b), 'Ctrl+C straight after a raise copies the selected row, and the query stays selected', JSON.stringify(got) + ', ' + desc(b));
+    got = await press('c');
+    check(tookFile(got, 'copy'), 'and again, a second time', JSON.stringify(got));
+    got = await press('x');
+    b = await box();
+    check(tookFile(got, 'cut') && whole(b) && b.value === word, 'Ctrl+X straight after a raise cuts the selected row and leaves the query alone', JSON.stringify(got) + ', ' + desc(b));
+
+    await press('a');
+    b = await box();
+    got = await press('c');
+    check(whole(b) && tookText(got, 'copy'), 'control: after Ctrl+A in the box, Ctrl+C copies the text', JSON.stringify(got) + ', ' + desc(b));
+
+    b = await raiseMessageFirst();
+    const at = await ev(`(() => { const r = document.getElementById('query').getBoundingClientRect(); return { x: Math.round(r.left + 30), y: Math.round(r.top + r.height / 2) }; })()`);
+    for (const n of [1, 2]) {
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', clickCount: n });
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', clickCount: n });
+    }
+    await sleep(300);
+    b = await box();
+    got = await press('x');
+    check(whole(b) && tookText(got, 'cut'), 'control: after a double-click selects the word in the box, Ctrl+X cuts the text', JSON.stringify(got) + ', ' + desc(b));
+
+    b = await raiseMessageFirst();
+    await key('F3', 'F3', 114);
+    b = await box();
+    got = await press('c');
+    check(whole(b) && tookText(got, 'copy'), 'control: after F3 selects the text, Ctrl+C copies the text', JSON.stringify(got) + ', ' + desc(b));
+
+    b = await raiseMessageFirst();
+    check(whole(b), 'and a raise selects the whole query again', desc(b));
     await key('ArrowRight', 'ArrowRight', 39);
     b = await box();
     check(caretAt(b, b.len) && b.value === word && norm(await scope()) === norm(root), 'Right collapses the selection to its end and does not enter the folder', desc(b) + `, folder "${await scope()}"`);
