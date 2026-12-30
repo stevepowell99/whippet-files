@@ -4982,7 +4982,9 @@
         does: 'Copy their full paths as text',
         when: (c) => c.mod && c.shift && !c.alt && c.k === 'c',
         menus: true,
-        run: (c) => (c.textSel ? 'native' : void keyboardCopyFullPathsText()),
+        /* Selected text in the box does not take this key, as it takes Ctrl+C: a text box has no use for it, and a
+           raise by the shortcut leaves the whole query selected. */
+        run: () => void keyboardCopyFullPathsText(),
       },
       {
         group: 'Open and act',

@@ -33,9 +33,9 @@ async function main() {
     drv = await connect({ profile: 'tagfox-test-hotkey-raise-select', scope: SCOPES.repo });
     const { ev, T, settle, send } = drv;
     await settle('startup');
-    const key = async (k, code, vk, text) => {
-      await send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: k, code, windowsVirtualKeyCode: vk, text });
-      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk });
+    const key = async (k, code, vk, text, modifiers = 0) => {
+      await send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: k, code, windowsVirtualKeyCode: vk, text, modifiers });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk, modifiers });
       await sleep(150);
     };
     await key('Shift', 'ShiftLeft', 16); // a hidden window runs no frames until its first input
@@ -149,6 +149,18 @@ async function main() {
     check(top.rows.some((r) => norm(r) === norm(folder)), 'the folder is listed', JSON.stringify(top.rows.slice(0, 3)));
     b = await raiseMessageFirst();
     check(whole(b), 'the hotkey raise selects the whole query', desc(b));
+
+    // Ctrl+Shift+C straight after a raise copies the selected row's path: the query the raise put under
+    // selection must not keep the key from the row. The clipboard write is caught in the page, so the real
+    // clipboard is left alone.
+    await ev(`(window.__copied = null, navigator.clipboard.writeText = async (t) => { window.__copied = t; }, 1)`);
+    const sel = (await T('runnerState')).selected;
+    await key('C', 'KeyC', 67, undefined, 2 | 8);
+    for (let i = 0; i < 10 && (await ev(`window.__copied`)) == null; i++) await sleep(200);
+    const copied = String((await ev(`window.__copied`)) || '');
+    b = await box();
+    check(!!sel && norm(copied) === norm(sel), "Ctrl+Shift+C straight after a raise copies the selected row's path", `selected "${sel}", copied "${copied}"`);
+    check(whole(b), 'and leaves the whole query selected, so typing still replaces it', desc(b));
     await key('ArrowRight', 'ArrowRight', 39);
     b = await box();
     check(caretAt(b, b.len) && b.value === word && norm(await scope()) === norm(root), 'Right collapses the selection to its end and does not enter the folder', desc(b) + `, folder "${await scope()}"`);
