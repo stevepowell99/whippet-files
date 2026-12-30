@@ -15,6 +15,7 @@ const RUN_DEADLINE_MS = 5 * 60 * 1000;
 const runs = [
   { name: 'tag date families', args: ['tags-dates.cjs'] }, // pure logic, no Electron; first because it is instant
   { name: 'help build', args: ['help-build.cjs'] }, // no Electron either
+  { name: 'npm start installs when node_modules is out of step', args: ['start-install-check.cjs'] }, // no Electron
   { name: 'smoke', args: ['smoke.cjs'] },
   { name: 'delete hides its row', args: ['delete-hides-row.cjs'] },
   { name: 'load-more regression', args: ['loadmore-regression.cjs'] },

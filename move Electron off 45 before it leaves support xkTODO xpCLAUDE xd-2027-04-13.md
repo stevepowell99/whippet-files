@@ -8,5 +8,5 @@ Electron 45 stops getting fixes on 27 April 2027, when 48 is due stable ([releas
 - **How**
   - In a worktree beside the repo (`git worktree add --detach ../TagFox-eNN main`, then its own `npm install`): Steve's Whippet runs from `C:\dev\TagFox\node_modules\electron`, whose files are locked while it runs
   - Prove it there: `npm test`, `node test/manual-html-fullscreen.cjs` (hidden desktop, needs local gmist) and `test/manual-doc-tray.cjs` (shows a window unless run on a hidden desktop)
-  - Merge into `main` by fast-forward; his checkout then needs `npm install` with Whippet quit
+  - Merge into `main` by fast-forward; his next Restart or `npm start` then runs `npm install` itself (`updateIfStale` in `scripts/start.js`), so say which he needs
 - **The `tar` Dependabot alerts** inside `electron-builder` are tracked by the monthly "keep the file readers current" task

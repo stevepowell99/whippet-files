@@ -14,6 +14,7 @@ The results area is one pane (see [Search concurrency](../docs/DEVELOPING.md#sea
 - The global Ctrl+Shift+Space resets the search in place, with every filter reset and a 1 hour recency window.
 - Previewing a markdown file never writes it back, and an edit whose file has moved on disk is refused.
 - Runner's tag filter keeps tagged files and drops untagged ones, and its tag editor renames files on disk.
+- `npm start` runs `npm install` when `node_modules` is out of step with `package-lock.json`, and waits until a running Electron has ended before it does.
 
 ## Prerequisites
 
