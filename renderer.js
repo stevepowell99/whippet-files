@@ -1054,7 +1054,7 @@
     }
 
     /* Open in gmist (the markdown web editor). Local gmist opens in a TagFox child window, the same framed
-       BrowserView window Google Docs use, since local mode needs no sign-in. The deployed worker opens a Drive
+       doc window Google Docs use, since local mode needs no sign-in. The deployed worker opens a Drive
        file by its Drive file id, which TagFox reads off the local mirror via the same resolver as Open in Google
        Workspace, and goes to the default browser, where Steve's gmist session lives. */
     const GMIST_BASE_URL = 'https://mist.broad-smoke-cc64.workers.dev';

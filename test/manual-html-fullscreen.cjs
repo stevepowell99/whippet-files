@@ -2,6 +2,8 @@
 // edge with no address bar, and Esc, or the page leaving full screen itself, brings back the bar and the window
 // as they were. A window closed in full screen keeps the normal frame for the next one. A Google Workspace window
 // goes through the same layout, on whatever page Google shows a signed-out profile.
+// Along the way, the doc window's views: the address bar's Reload reaches the page, Present's speaker notes open
+// in a window kept on top, and a closed window takes its page and its address bar with it.
 //
 // By hand only: it needs the local gmist on 5173 and, for the Google half, the network. It relaunches itself on a
 // hidden desktop (hidden-desktop.cjs), so the full-screen window never reaches the screen or takes the focus;
@@ -34,6 +36,9 @@ const GetWindowRect = user32.func('bool __stdcall GetWindowRect(HtmlFsHWND h, _O
 const MonitorFromWindow = user32.func('void * __stdcall MonitorFromWindow(HtmlFsHWND h, uint32_t flags)');
 const GetMonitorInfoW = user32.func('bool __stdcall GetMonitorInfoW(void *m, _Inout_ HtmlFsMonitorInfo *mi)');
 const PostMessageW = user32.func('bool __stdcall PostMessageW(HtmlFsHWND h, uint32_t msg, uintptr_t w, intptr_t l)');
+const GetWindowLongW = user32.func('int32_t __stdcall GetWindowLongW(HtmlFsHWND h, int32_t idx)');
+const GWL_EXSTYLE = -20;
+const WS_EX_TOPMOST = 0x8;
 // Physical pixels for the window and monitor rects, to set against the page's CSS size times its devicePixelRatio.
 try { user32.func('bool __stdcall SetProcessDpiAwarenessContext(intptr_t v)')(-4); } catch (_) {}
 const WM_CLOSE = 0x0010;
@@ -45,6 +50,8 @@ const DECK = path.join(DECK_DIR, DECK_LABEL);
 const GOOGLE_LABEL = 'html fullscreen google';
 const PRESENT = `button[title^="Present ("]`;
 const FULL_SCREEN = `button[title^="Full screen, for a projector"]`;
+const SPEAKER_NOTES = `button[title^="Speaker notes, next slide and timer"]`;
+const SPEAKER_TITLE = 'Speaker notes';
 
 (async () => {
   const failures = [];
@@ -144,6 +151,20 @@ const FULL_SCREEN = `button[title^="Full screen, for a projector"]`;
     check(!!g, 'set up: the gmist window, its page and its address bar are found');
     if (!g) throw new Error('no gmist window');
     check(await waitFor(() => g.content.ev(`!!document.querySelector(${JSON.stringify(PRESENT)})`), 30000), 'set up: gmist shows Present');
+    // The address bar finds its window's page from its own webContents: its Reload must reach the deck.
+    await g.content.ev(`window.__tagfoxReloadMark = 1`);
+    await g.toolbar.ev(`window.webEditorToolbar.reload()`);
+    check(
+      await waitFor(async () => {
+        try {
+          return (await g.content.ev(`document.readyState === 'complete' && !window.__tagfoxReloadMark`)) === true;
+        } catch (_) {
+          return false;
+        }
+      }),
+      "the address bar's Reload reloads the page"
+    );
+    check(await waitFor(() => g.content.ev(`!!document.querySelector(${JSON.stringify(PRESENT)})`), 30000), 'set up: gmist shows Present again');
     const before = await measure(g);
     // The positive control: this probe can see an address bar when there is one.
     check(before.bar.vis === 'visible' && before.bar.h > 0 && !before.page.fs, `before: the address bar shows (${before.bar.vis}, ${before.bar.h} CSS px)`);
@@ -172,16 +193,45 @@ const FULL_SCREEN = `button[title^="Full screen, for a projector"]`;
     await settleLayout();
     expectNormal(await measure(g), before, 'gmist, after its own Full screen button');
 
+    // Still presenting: the speaker notes open in a popup of their own, kept over the deck window being shared.
+    const speakerHwnd = () => {
+      const h = FindWindowW(null, SPEAKER_TITLE);
+      return h && IsWindowVisible(h) ? h : null;
+    };
+    check(!speakerHwnd(), 'set up: no speaker notes window yet');
+    await g.content.ev(`document.querySelector(${JSON.stringify(SPEAKER_NOTES)}).click()`, true);
+    const sh = await waitFor(speakerHwnd, 10000);
+    check(!!sh, `the speaker notes open in a window of their own ("${SPEAKER_TITLE}")`);
+    check(!!sh && (GetWindowLongW(sh, GWL_EXSTYLE) & WS_EX_TOPMOST) !== 0, 'and that window is kept on top');
+    await g.content.ev(`document.querySelector(${JSON.stringify(SPEAKER_NOTES)}).click()`, true);
+    check(await waitFor(() => !speakerHwnd(), 10000), 'the same button closes them again');
+
+    /** The pages still open for this window: its page (by URL) and the address bar (one per doc window). Pages
+        only: a site's service worker outlives its page by design. */
+    const pagesLeft = async (urlRe) =>
+      (await targets())
+        .filter((t) => t.type === 'page' && (urlRe.test(t.url) || /web-editor-toolbar\.html/.test(t.url)))
+        .map((t) => t.url);
+
     // Closed in full screen: the frame remembered for the next window must be the normal one.
     const boundsFile = path.join(drv.userData, 'tagBrowser-gmist-local-bounds.json');
     await sleep(600); // the bounds save is debounced 400ms
     const savedNormal = fs.existsSync(boundsFile) ? fs.readFileSync(boundsFile, 'utf8') : null;
     check(!!savedNormal, `set up: the normal frame was saved (${savedNormal})`);
     await enterGmistFullScreen();
+    const gmistRe = /^http:\/\/localhost:5173\//;
+    // The positive control for the check after the close: both pages are listed while the window is open.
+    const gmistOpen = await pagesLeft(gmistRe);
+    check(gmistOpen.length === 2, `set up: the gmist window's page and address bar are listed (${JSON.stringify(gmistOpen)})`);
     PostMessageW(g.hwnd, WM_CLOSE, 0, 0);
     await sleep(1500);
     const savedAfter = fs.existsSync(boundsFile) ? fs.readFileSync(boundsFile, 'utf8') : null;
     check(savedAfter === savedNormal, `closed in full screen, the saved frame is still the normal one (${savedAfter})`);
+    const gmistLeft = await waitFor(async () => {
+      const left = await pagesLeft(gmistRe);
+      return left.length ? null : left;
+    }, 8000);
+    check(!!gmistLeft, `closed, the gmist window's page and address bar close with it (${JSON.stringify(gmistLeft || (await pagesLeft(gmistRe)))})`);
 
     // Google Workspace: the same layout, on the page Google shows a signed-out profile.
     const gOpened = await drv.ev(
@@ -218,7 +268,15 @@ const FULL_SCREEN = `button[title^="Full screen, for a projector"]`;
       await fullScreenIs(w, false);
       await settleLayout();
       expectNormal(await measure(w), gBefore, 'Google, after Esc');
+      const googleRe = /^https:\/\/[^/]*google\.com\//;
+      const googleOpen = await pagesLeft(googleRe);
+      check(googleOpen.length === 2, `set up: the Google window's page and address bar are listed (${JSON.stringify(googleOpen)})`);
       PostMessageW(w.hwnd, WM_CLOSE, 0, 0);
+      const googleLeft = await waitFor(async () => {
+        const left = await pagesLeft(googleRe);
+        return left.length ? null : left;
+      }, 8000);
+      check(!!googleLeft, `closed, the Google window's page and address bar close with it (${JSON.stringify(googleLeft || (await pagesLeft(googleRe)))})`);
     }
   } catch (e) {
     failures.push('threw: ' + (e && e.stack ? e.stack : e));

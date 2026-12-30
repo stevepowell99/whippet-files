@@ -2,7 +2,7 @@
 const {
   app,
   BrowserWindow,
-  BrowserView,
+  WebContentsView,
   ipcMain,
   dialog,
   shell,
@@ -4484,10 +4484,10 @@ async function googleWorkspaceTryRestoreSatellite(wc) {
   }
 }
 
-function layoutWebEditorBrowserViews(win) {
+function layoutWebEditorViews(win) {
   if (!win || win.isDestroyed()) return;
-  const tb = win.webEditToolbarBV;
-  const cv = win.webEditContentBV;
+  const tb = win.webEditToolbarView;
+  const cv = win.webEditContentView;
   if (!tb || !cv) return;
   const [w, h] = win.getContentSize();
   /* While the page holds HTML full screen (gmist's Present then Full screen, or any page's
@@ -4577,44 +4577,53 @@ function attachSpellcheckMenu(wc) {
   });
 }
 
-function mountWebEditorBrowserViews(win, targetUrlArg, useBounds, kind) {
+function mountWebEditorViews(win, targetUrlArg, useBounds, kind) {
   const url = String(targetUrlArg || '').trim();
-  const contentBV = new BrowserView({
+  const contentView = new WebContentsView({
     webPreferences: {
       partition: kind.partition,
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
-  const toolbarBV = new BrowserView({
+  const toolbarView = new WebContentsView({
     webPreferences: {
       preload: PRELOADS.webEditorToolbar,
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
-  win.addBrowserView(contentBV);
-  win.addBrowserView(toolbarBV);
-  win.webEditContentBV = contentBV;
-  win.webEditToolbarBV = toolbarBV;
-  win.webEditContentWc = contentBV.webContents;
-  win.webEditToolbarWc = toolbarBV.webContents;
+  /* A view is opaque white until its page paints, so it takes the window's ground. */
+  contentView.setBackgroundColor(kind.background);
+  toolbarView.setBackgroundColor(kind.background);
+  win.contentView.addChildView(contentView);
+  win.contentView.addChildView(toolbarView);
+  win.webEditContentView = contentView;
+  win.webEditToolbarView = toolbarView;
+  const contentWc = contentView.webContents;
+  win.webEditContentWc = contentWc;
+  win.webEditToolbarWc = toolbarView.webContents;
+  /* Closing the window leaves a view's page running (measured on Electron 45.8.3, 30 December 2026),
+     so the pages close with it. */
+  win.on('closed', () => {
+    for (const wc of [contentWc, toolbarView.webContents]) if (!wc.isDestroyed()) wc.close();
+  });
 
-  win.on('resize', () => layoutWebEditorBrowserViews(win));
+  win.on('resize', () => layoutWebEditorViews(win));
   /* Electron makes the window full screen for the page and restores it afterwards (measured 1 December
      2026); the views are ours to lay out. */
   const onHtmlFullScreen = (on) => () => {
     win.webEditHtmlFullScreen = on;
-    layoutWebEditorBrowserViews(win);
+    layoutWebEditorViews(win);
   };
-  contentBV.webContents.on('enter-html-full-screen', onHtmlFullScreen(true));
-  contentBV.webContents.on('leave-html-full-screen', onHtmlFullScreen(false));
+  contentWc.on('enter-html-full-screen', onHtmlFullScreen(true));
+  contentWc.on('leave-html-full-screen', onHtmlFullScreen(false));
 
-  attachPageZoomShortcuts(contentBV.webContents);
-  attachWebEditorContentNavigationSync(win, contentBV.webContents);
-  if (kind === WEB_EDITOR_KINDS.gmistLocal || kind === WEB_EDITOR_KINDS.gmistOnline) attachSpellcheckMenu(contentBV.webContents);
+  attachPageZoomShortcuts(contentWc);
+  attachWebEditorContentNavigationSync(win, contentWc);
+  if (kind === WEB_EDITOR_KINDS.gmistLocal || kind === WEB_EDITOR_KINDS.gmistOnline) attachSpellcheckMenu(contentWc);
   if (kind === WEB_EDITOR_KINDS.gmistLocal || kind === WEB_EDITOR_KINDS.gmistOnline) {
-    contentBV.webContents.setWindowOpenHandler(({ url: openUrl, frameName }) => {
+    contentWc.setWindowOpenHandler(({ url: openUrl, frameName }) => {
       /* gmist's Present opens its speaker notes in a popup by this name, where the browser has no
          Document Picture-in-Picture: keep it floating over the shared deck window, as Chrome's PiP does. */
       if (frameName === GMIST_SPEAKER_WINDOW_NAME) {
@@ -4636,27 +4645,27 @@ function mountWebEditorBrowserViews(win, targetUrlArg, useBounds, kind) {
       return { action: 'allow' };
     });
   }
-  contentBV.webContents.on('page-title-updated', (_e, title) => {
+  contentWc.on('page-title-updated', (_e, title) => {
     setWebEditorWindowTitle(win, { pageTitle: title });
   });
 
   const showFramed = () => {
     if (!win || win.isDestroyed()) return;
-    layoutWebEditorBrowserViews(win);
+    layoutWebEditorViews(win);
     syncWebEditorToolbarFromContent(win);
     setWebEditorWindowTitle(win);
     if (useBounds && useBounds.maximized) win.maximize();
     win.show();
   };
 
-  toolbarBV.webContents.once('did-finish-load', showFramed);
-  layoutWebEditorBrowserViews(win);
+  toolbarView.webContents.once('did-finish-load', showFramed);
+  layoutWebEditorViews(win);
   const toolbarQuery = new URLSearchParams({
     expand: kind.showExpand ? '1' : '0',
     placeholder: kind.placeholder || '',
   }).toString();
-  void toolbarBV.webContents.loadFile(path.join(__dirname, 'web-editor-toolbar.html'), { search: toolbarQuery });
-  void contentBV.webContents.loadURL(url);
+  void toolbarView.webContents.loadFile(path.join(__dirname, 'web-editor-toolbar.html'), { search: toolbarQuery });
+  void contentWc.loadURL(url);
 }
 
 /**
@@ -4713,7 +4722,7 @@ function openWebEditorWindow(parentWin, targetUrl, kindKey, { label } = {}) {
   win.setMinimumSize(GOOGLE_WORKSPACE_WINDOW_MIN_W, GOOGLE_WORKSPACE_WINDOW_MIN_H);
   win.setMenuBarVisibility(false);
   setWebEditorWindowTitle(win, { label: String(label || '') || webEditorLabelFromUrl(url), pageTitle: '' });
-  mountWebEditorBrowserViews(win, url, use, kind);
+  mountWebEditorViews(win, url, use, kind);
   return { ok: true };
 }
 
@@ -5799,7 +5808,7 @@ ipcMain.handle('show-print-pdf-menu', async (event, { x, y } = {}) => {
 
 /**
  * Markdown opens in a TagFox child window rather than the default browser (August 2026), the same
- * framed BrowserView window Google Docs use. Local gmist only: it needs no sign-in, so the window's
+ * framed doc window Google Docs use. Local gmist only: it needs no sign-in, so the window's
  * own cookie jar costs nothing. The online worker still goes to the browser, where Steve's gmist
  * session lives.
  */
