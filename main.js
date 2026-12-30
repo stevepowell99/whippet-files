@@ -1323,10 +1323,25 @@ async function duplicatePathInPlace(srcRaw) {
 }
 
 /**
- * Clipboard screenshot / copied image → PNG in scope folder (`Clipboard image.png`, then `(1)`, …).
- * `image` must be a non-empty NativeImage from clipboard.readImage().
+ * The clipboard's image as PNG bytes, or null when it holds none. The clipboard hands an image over as a
+ * Blob under an `image/*` type (a screenshot reads as `image/png`); nativeImage re-encodes any other kind.
  */
-async function saveClipboardImagePngToScopeFolder(destDirRaw, rootPrefix, image, replaceExisting = false) {
+async function readClipboardImagePng() {
+  for (const item of await clipboard.read()) {
+    const type = item.types.find((t) => t.startsWith('image/'));
+    if (!type) continue;
+    const bytes = Buffer.from(await (await item.getType(type)).arrayBuffer());
+    const image = nativeImage.createFromBuffer(bytes);
+    if (!image.isEmpty()) return image.toPNG();
+  }
+  return null;
+}
+
+/**
+ * Clipboard screenshot / copied image → PNG in scope folder (`Clipboard image.png`, then `(1)`, …).
+ * `png` is the non-empty buffer from readClipboardImagePng().
+ */
+async function saveClipboardImagePngToScopeFolder(destDirRaw, rootPrefix, png, replaceExisting = false) {
   const v = await validateScopePasteDestination(destDirRaw, rootPrefix, {
     noDest: 'No destination folder.',
     destNotUnderRoot: 'Destination must stay under the configured root folder.',
@@ -1351,7 +1366,7 @@ async function saveClipboardImagePngToScopeFolder(destDirRaw, rootPrefix, image,
   }
 
   try {
-    await fs.writeFile(destResolved, image.toPNG());
+    await fs.writeFile(destResolved, png);
   } catch (e) {
     return { ok: false, error: String(e.message || e) };
   }
@@ -5937,6 +5952,16 @@ ipcMain.handle('show-item-actions-menu', async (event, { filePath, x, y, scopeFo
       settled = true;
       resolve(v);
     };
+    /* A clipboard write is a promise, so a copy that fails is reported the way Copy reports one. */
+    const copyText = (text, action) =>
+      clipboard.writeText(text).then(
+        () => done({ ok: true, action }),
+        (e) => {
+          const err = String((e && e.message) || e);
+          event.sender.send('shell-action-error', err);
+          done({ ok: false, action, error: err });
+        }
+      );
 
     /** One tall menu: disabled rows = section titles (Electron has no native section headers). */
     /** @type {Electron.MenuItemConstructorOptions[]} */
@@ -6011,20 +6036,14 @@ ipcMain.handle('show-item-actions-menu', async (event, { filePath, x, y, scopeFo
       );
     }
     template.push(
-      { label: 'Copy full path', click: () => { clipboard.writeText(fp); done({ ok: true, action: 'copyPath' }); } },
-      { label: 'Copy full path (quoted)', click: () => { clipboard.writeText('"' + fp + '"'); done({ ok: true, action: 'copyPathQuoted' }); } },
-      { label: 'Copy parent folder path', click: () => { clipboard.writeText(par); done({ ok: true, action: 'copyParent' }); } },
-      { label: 'Copy name only', click: () => { clipboard.writeText(baseName); done({ ok: true, action: 'copyName' }); } },
-      { label: 'Copy path with forward slashes', click: () => { clipboard.writeText(pathFwdSlashes); done({ ok: true, action: 'copyFwd' }); } },
+      { label: 'Copy full path', click: () => copyText(fp, 'copyPath') },
+      { label: 'Copy full path (quoted)', click: () => copyText('"' + fp + '"', 'copyPathQuoted') },
+      { label: 'Copy parent folder path', click: () => copyText(par, 'copyParent') },
+      { label: 'Copy name only', click: () => copyText(baseName, 'copyName') },
+      { label: 'Copy path with forward slashes', click: () => copyText(pathFwdSlashes, 'copyFwd') },
     );
     if (fileUrl) {
-      template.push({
-        label: 'Copy file URL (file://…)',
-        click: () => {
-          clipboard.writeText(fileUrl);
-          done({ ok: true, action: 'copyFileUrl' });
-        },
-      });
+      template.push({ label: 'Copy file URL (file://…)', click: () => copyText(fileUrl, 'copyFileUrl') });
     }
     template.push(
       { type: 'separator' },
@@ -6304,9 +6323,9 @@ ipcMain.handle('show-item-actions-menu', async (event, { filePath, x, y, scopeFo
 });
 
 /** Plain UTF-16 text (renderer debug log, etc.) — avoids navigator.clipboard failures in Electron. */
-ipcMain.handle('clipboard-write-text', (_event, text) => {
+ipcMain.handle('clipboard-write-text', async (_event, text) => {
   try {
-    clipboard.writeText(String(text ?? ''));
+    await clipboard.writeText(String(text ?? ''));
     return { ok: true };
   } catch (e) {
     return { ok: false, error: String(e && e.message ? e.message : e) };
@@ -6331,7 +6350,9 @@ ipcMain.handle('clipboard-kind', async () => {
   try {
     if (process.platform === 'win32') files = (await readClipboardFilePathsWin()).length;
   } catch (_) {}
-  return { files, image: !clipboard.readImage().isEmpty(), text: clipboard.readText() };
+  const items = await clipboard.read();
+  const image = items.some((item) => item.types.some((t) => t.startsWith('image/')));
+  return { files, image, text: await clipboard.readText() };
 });
 
 ipcMain.handle('paste-clipboard-into-folder', async (event, { destFolder, rootPrefix, replaceExisting }) => {
@@ -6347,9 +6368,14 @@ ipcMain.handle('paste-clipboard-into-folder', async (event, { destFolder, rootPr
     if (r.ok || r.partial) event.sender.send('paths-mutated', { paths: sources, destFolder, copied: r.copied || [] });
     return r;
   }
-  const clipImg = clipboard.readImage();
-  if (!clipImg.isEmpty()) {
-    const r = await saveClipboardImagePngToScopeFolder(destFolder, rootPrefix, clipImg, !!replaceExisting);
+  let png;
+  try {
+    png = await readClipboardImagePng();
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+  if (png) {
+    const r = await saveClipboardImagePngToScopeFolder(destFolder, rootPrefix, png, !!replaceExisting);
     if (r.ok) event.sender.send('paths-mutated', { paths: [destFolder] });
     return r;
   }
